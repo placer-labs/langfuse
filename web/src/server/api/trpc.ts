@@ -539,6 +539,8 @@ const inputTraceSchema = z.object({
  * fired first by the events detail hook, gating the rest). Deliberately EXCLUDES
  * high-frequency table-cell fetches (`traces.byId`, `events.batchIO`) and
  * non-content paths (`*.getAgentGraphData`, `events.scoresForTrace`).
+ *
+ * @internal
  */
 export const AUDITED_TRACE_VIEW_PROCEDURES: ReadonlySet<string> = new Set([
   "traces.byIdWithObservationsAndScores",
