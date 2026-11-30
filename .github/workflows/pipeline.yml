@@ -1129,7 +1129,9 @@ jobs:
         run: pnpm turbo run build --filter=web^...
       - name: run test-client
         working-directory: web
-        run: pnpm run test-client
+        # placer-labs fork: 4-vCPU runners instead of upstream's 8, so the
+        # heaviest client tests can exceed the shared 30s timeout.
+        run: pnpm run test-client --testTimeout=90000
 
   tests-worker:
     timeout-minutes: 20
