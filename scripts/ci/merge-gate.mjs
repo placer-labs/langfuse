@@ -29,6 +29,7 @@ export const requiredJobs = [
 // upstream's provider secrets), so the gate accepts them as skipped.
 const upstreamOnlyJobs = [
   "tests-ai-gateway",
+  "tests-ai-gateway-guardrail-rules",
   "test-ai-gateway-e2e",
   "test-worker-llm-connections",
 ];

@@ -217,11 +217,12 @@ jobs:
   # so web builds can use pkg/ without a Rust toolchain.
   tests-ai-gateway-guardrail-rules:
     timeout-minutes: 15
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     needs:
       - pre-job
       - llm-connections-filter
-    if: ${{ !cancelled() && (startsWith(github.ref, 'refs/tags/') || ((github.event_name != 'push' || needs.pre-job.outputs.should_skip != 'true') && (needs.llm-connections-filter.outputs.ai_gateway_guardrail_rules == 'true' || github.event_name == 'workflow_dispatch'))) }}
+    # The AI gateway is not deployed by this fork.
+    if: ${{ !cancelled() && github.repository == 'langfuse/langfuse' && (startsWith(github.ref, 'refs/tags/') || ((github.event_name != 'push' || needs.pre-job.outputs.should_skip != 'true') && (needs.llm-connections-filter.outputs.ai_gateway_guardrail_rules == 'true' || github.event_name == 'workflow_dispatch'))) }}
     defaults:
       run:
         working-directory: packages/ai-gateway-guardrail-rules
