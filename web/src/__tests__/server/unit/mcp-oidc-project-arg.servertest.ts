@@ -7,12 +7,17 @@ import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { defineTool } from "@/src/features/mcp/core/define-tool";
 import { createMcpServer } from "@/src/features/mcp/server/mcpServer";
-import { toolRegistry } from "@/src/features/mcp/server/registry";
+import {
+  getEnabledTool,
+  getEnabledTools,
+} from "@/src/features/mcp/server/tools";
 import { __dangerouslySkipAuthz } from "@/src/features/public-api/server/enforceAuth";
 import type { ServerContext } from "@/src/features/mcp/types";
 
-vi.mock("@/src/features/mcp/server/registry", () => ({
-  toolRegistry: { getEnabledTool: vi.fn(), getToolDefinitions: vi.fn() },
+vi.mock("@/src/features/mcp/server/tools", () => ({
+  getEnabledTool: vi.fn(),
+  getEnabledTools: vi.fn(),
+  canCallTool: () => true,
 }));
 
 const baseContext: ServerContext = {
@@ -58,13 +63,11 @@ async function withClient(
   context: ServerContext,
   fn: (client: Client) => Promise<void>,
 ) {
-  vi.mocked(toolRegistry.getToolDefinitions).mockResolvedValue(
-    tools.map((t) => t.definition),
-  );
-  vi.mocked(toolRegistry.getEnabledTool).mockImplementation(async (name) =>
+  vi.mocked(getEnabledTools).mockResolvedValue(tools);
+  vi.mocked(getEnabledTool).mockImplementation(async (name: string) =>
     tools.find((t) => t.definition.name === name),
   );
-  const server = createMcpServer(context);
+  const server = await createMcpServer(context);
   const client = new Client({ name: "test", version: "1.0.0" });
   const [serverTransport, clientTransport] =
     InMemoryTransport.createLinkedPair();
