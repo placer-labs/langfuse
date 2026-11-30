@@ -1,11 +1,13 @@
+import { withOpenOverlay } from "@/.storybook/decorators/withOpenOverlay";
 import { expect, fn, userEvent, within } from "storybook/test";
 
 import preview from "../../../.storybook/preview";
-import { DialogController } from "@/src/components/design-system/DialogController/DialogController";
-import {
-  ConfigureTopicsDialog,
-  type ConfigureTopicsDraft,
-} from "./ConfigureTopicsDialog";
+import type { ComponentProps } from "react";
+import { ConfigureTopicsDialog } from "./ConfigureTopicsDialog";
+
+type ConfigureTopicsDraft = ComponentProps<
+  typeof ConfigureTopicsDialog
+>["draft"];
 
 const providerGroups: Array<[string, string[]]> = [
   [
@@ -39,16 +41,7 @@ const filledDraft = {
 const meta = preview.meta({
   component: ConfigureTopicsDialog,
   parameters: { layout: "fullscreen" },
-  decorators: [
-    (Story) => (
-      <DialogController<null>
-        initialState={() => null}
-        renderDialog={() => <Story />}
-      >
-        {() => null}
-      </DialogController>
-    ),
-  ],
+  decorators: [withOpenOverlay],
   args: {
     providerGroups,
     closeDialog: fn(),
