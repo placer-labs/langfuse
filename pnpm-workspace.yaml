@@ -201,6 +201,11 @@ overrides:
   # release), so only an override moves it within the same major.
   "@prisma/config>effect": 3.22.1
 patchedDependencies:
+  # A socket-timeout timer from a closed connection survives reconnect and
+  # destroys the healthy replacement, so workers log "Socket timeout" and
+  # re-resolve Sentinel on a loop. Backport of redis/ioredis#2148, which only
+  # shipped in ioredis 6; remove once Langfuse moves off 5.x.
+  ioredis@5.10.1: patches/ioredis@5.10.1.patch
   # focusFirst crashes on null item refs (items unmounting while entry focus
   # runs), e.g. opening a row-actions dropdown while a table re-renders.
   # Still unfixed upstream as of 1.1.19; remove once Radix guards focusFirst.
