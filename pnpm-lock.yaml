@@ -96,6 +96,7 @@ packageExtensionsChecksum: sha256-WsueXkDwaA1Mur66bfJz2RLd0+lO1INOq2n8H30Pf8M=
 patchedDependencies:
   '@radix-ui/react-roving-focus@1.1.11': fb2bc2e96ad2c31dcb5860e509374a512fa08b1fade5805e3ae2dc72dcd68a0b
   '@radix-ui/react-select@2.2.6': c82ebbf31f9b961dce52b75bdeb703852ddf4a1ecea0b96b284218f0c1c07f23
+  ioredis@5.10.1: 705f2c040684865aea7049553a2f22f3f4c37fda101d9c98e2139d4cc5c42b0c
   next-auth@4.24.15: 298683aaa31566643f1899990a065b342ad777d8613f50a25ddc44dd46fb5b4d
   react-resizable-panels@4.8.0: 5f2272750f29fd57f381259bac55b841f6f8c7257472c1c7204c92ba44e77140
 
@@ -425,7 +426,7 @@ importers:
         version: 11.3.3(supports-color@8.1.1)
       ioredis:
         specifier: ^5.10.1
-        version: 5.10.1(supports-color@8.1.1)
+        version: 5.10.1(patch_hash=705f2c040684865aea7049553a2f22f3f4c37fda101d9c98e2139d4cc5c42b0c)(supports-color@8.1.1)
       ipaddr.js:
         specifier: ^2.2.0
         version: 2.2.0
@@ -828,7 +829,7 @@ importers:
         version: 7.0.6(supports-color@8.1.1)
       ioredis:
         specifier: ^5.10.1
-        version: 5.10.1(supports-color@8.1.1)
+        version: 5.10.1(patch_hash=705f2c040684865aea7049553a2f22f3f4c37fda101d9c98e2139d4cc5c42b0c)(supports-color@8.1.1)
       jose:
         specifier: 6.2.3
         version: 6.2.3
@@ -1258,7 +1259,7 @@ importers:
         version: 7.1.0
       ioredis:
         specifier: ^5.10.1
-        version: 5.10.1(supports-color@8.1.1)
+        version: 5.10.1(patch_hash=705f2c040684865aea7049553a2f22f3f4c37fda101d9c98e2139d4cc5c42b0c)(supports-color@8.1.1)
       lodash:
         specifier: 4.18.1
         version: 4.18.1
@@ -18955,7 +18956,7 @@ snapshots:
   bullmq@5.76.3(supports-color@8.1.1):
     dependencies:
       cron-parser: 4.9.0
-      ioredis: 5.10.1(supports-color@8.1.1)
+      ioredis: 5.10.1(patch_hash=705f2c040684865aea7049553a2f22f3f4c37fda101d9c98e2139d4cc5c42b0c)(supports-color@8.1.1)
       msgpackr: 1.11.5
       node-abort-controller: 3.1.1
       semver: 7.7.4
@@ -20816,7 +20817,7 @@ snapshots:
 
   interpret@3.1.1: {}
 
-  ioredis@5.10.1(supports-color@8.1.1):
+  ioredis@5.10.1(patch_hash=705f2c040684865aea7049553a2f22f3f4c37fda101d9c98e2139d4cc5c42b0c)(supports-color@8.1.1):
     dependencies:
       '@ioredis/commands': 1.5.1
       cluster-key-slot: 1.1.2
