@@ -1,0 +1,36 @@
+diff --git a/built/Redis.js b/built/Redis.js
+index 6c9bdfd..08606e8 100644
+--- a/built/Redis.js
++++ b/built/Redis.js
+@@ -463,13 +463,14 @@ class Redis extends Commander_1.default {
+         return undefined;
+     }
+     setSocketTimeout() {
++        const stream = this.stream;
+         this.socketTimeoutTimer = setTimeout(() => {
+-            this.stream.destroy(new Error(`Socket timeout. Expecting data, but didn't receive any in ${this.options.socketTimeout}ms.`));
++            stream.destroy(new Error(`Socket timeout. Expecting data, but didn't receive any in ${this.options.socketTimeout}ms.`));
+             this.socketTimeoutTimer = undefined;
+         }, this.options.socketTimeout);
+         // this handler must run after the "data" handler in "DataHandler"
+         // so that `this.commandQueue.length` will be updated
+-        this.stream.once("data", () => {
++        stream.once("data", () => {
+             clearTimeout(this.socketTimeoutTimer);
+             this.socketTimeoutTimer = undefined;
+             if (this.commandQueue.length === 0)
+diff --git a/built/redis/event_handler.js b/built/redis/event_handler.js
+index ba8b1dc..370c701 100644
+--- a/built/redis/event_handler.js
++++ b/built/redis/event_handler.js
+@@ -161,6 +161,10 @@ function closeHandler(self) {
+     return function () {
+         const prevStatus = self.status;
+         self.setStatus("close");
++        if (self.socketTimeoutTimer !== undefined) {
++            clearTimeout(self.socketTimeoutTimer);
++            self.socketTimeoutTimer = undefined;
++        }
+         if (self.commandQueue.length) {
+             abortIncompletePipelines(self.commandQueue);
+         }
