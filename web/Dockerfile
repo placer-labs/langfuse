@@ -21,9 +21,28 @@ FROM --platform=${TARGETPLATFORM:-linux/amd64} ${BASE_IMAGE} AS base
 # nodejs-full-i18n is required: the RPM Node is a small-ICU build and V8
 # segfaults in Intl.Segmenter (used e.g. by the prisma CLI's output
 # formatting) without the full ICU data.
-RUN dnf -y upgrade && \
+# Fork-only: UBI's nodejs:24 module metadata points at 24.22.3, whose RPMs are
+# not published to UBI, and the older builds are gone from the repo index, so
+# install the last published build by URL. Revert once UBI serves 24.22.3.
+ARG TARGETARCH
+ARG NODEJS_RPM_VERSION=24.22.1-5.module+el9.8.0+25292+33251f3b
+ARG NPM_RPM_VERSION=11.19.1-1.24.22.1.5.module+el9.8.0+25292+33251f3b
+RUN case "${TARGETARCH:-amd64}" in \
+      amd64) arch=x86_64 ;; \
+      arm64) arch=aarch64 ;; \
+      *) echo "unsupported TARGETARCH ${TARGETARCH}" >&2; exit 1 ;; \
+    esac && \
+    base="https://cdn-ubi.redhat.com/content/public/ubi/dist/ubi9/9/${arch}/appstream/os/Packages/n" && \
+    mkdir -p /opt/nodejs-rpms && cd /opt/nodejs-rpms && \
+    curl -sSfO "${base}/nodejs-${NODEJS_RPM_VERSION}.${arch}.rpm" && \
+    curl -sSfO "${base}/nodejs-libs-${NODEJS_RPM_VERSION}.${arch}.rpm" && \
+    curl -sSfO "${base}/nodejs-full-i18n-${NODEJS_RPM_VERSION}.${arch}.rpm" && \
+    curl -sSfO "${base}/npm-${NPM_RPM_VERSION}.noarch.rpm" && \
+    rpm --import /etc/pki/rpm-gpg/RPM-GPG-KEY-redhat-release && \
+    rpm -K /opt/nodejs-rpms/*.rpm && \
+    dnf -y upgrade && \
     dnf -y module enable nodejs:24 && \
-    dnf -y install --setopt=install_weak_deps=0 nodejs npm nodejs-full-i18n && \
+    dnf -y install --setopt=install_weak_deps=0 /opt/nodejs-rpms/*.rpm && \
     dnf clean all
 
 FROM --platform=${TARGETPLATFORM:-linux/amd64} base AS build-base
@@ -55,7 +74,7 @@ RUN dnf -y --installroot /mnt/rootfs --releasever 9 --setopt=install_weak_deps=0
     dnf -y --installroot /mnt/rootfs --releasever 9 \
     --setopt=install_weak_deps=0 --setopt=tsflags=nodocs \
     --disableexcludes=all \
-    install nodejs nodejs-full-i18n bash coreutils-single sed \
+    install /opt/nodejs-rpms/*.rpm bash coreutils-single sed \
     tzdata ca-certificates crypto-policies wget && \
     dnf --installroot /mnt/rootfs clean all && \
     rm -rf /mnt/rootfs/var/cache /mnt/rootfs/var/log/dnf*
