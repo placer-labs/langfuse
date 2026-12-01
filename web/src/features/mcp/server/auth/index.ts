@@ -25,6 +25,7 @@ export type McpAuthResult = {
 };
 
 // In-app-agent keys get read-only tools unless a run override allowlists more.
+/** @internal */
 export function getInAppAgentContext(
   req: NextApiRequest,
   isInAppAgentKey: boolean | undefined,

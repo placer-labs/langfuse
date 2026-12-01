@@ -90,6 +90,7 @@ export function extractBearerToken(
   return match ? match[1].trim() : null;
 }
 
+/** @internal */
 export async function verifyOidcToken(token: string): Promise<JWTPayload> {
   if (
     !isOidcEnabled() ||
