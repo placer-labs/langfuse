@@ -109,6 +109,13 @@ const createTestCaller = (params: {
         .fn()
         .mockResolvedValue(params.traceSession ?? { public: false }),
     },
+    // Upstream's public-sharing check (#20463) reads the org setting before
+    // granting public access; sharing stays enabled in these tests.
+    project: {
+      findUnique: vi
+        .fn()
+        .mockResolvedValue({ organization: { publicSharingDisabled: false } }),
+    },
   };
 
   const context = createInnerTRPCContext({

@@ -133,7 +133,11 @@ async function toApiKeyReaderActor(reader: ApiKeyReader) {
 
 const TRACE_REF_PREFIX = "trace:";
 
-/** The traces a read returned: its requested trace and every trace ref. */
+/**
+ * The traces a read returned: its requested trace and every trace ref.
+ *
+ * @internal
+ */
 export function tracesRead(read: AccessRead): string[] {
   const ids = new Set<string>();
   if (read.resourceType === "trace" && read.resourceId) {

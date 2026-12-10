@@ -207,6 +207,7 @@ test("placer-labs fork: upstream-only jobs may skip outside langfuse/langfuse", 
   const needs = {
     ...successfulJobs(),
     "tests-ai-gateway": { result: "skipped" },
+    "tests-ai-gateway-guardrail-rules": { result: "skipped" },
     "test-ai-gateway-e2e": { result: "skipped" },
     "test-worker-llm-connections": { result: "skipped" },
   };
@@ -220,6 +221,7 @@ test("placer-labs fork: upstream-only jobs may skip outside langfuse/langfuse", 
     evaluateGate({ event: "push", needs, repository: "langfuse/langfuse" }),
     [
       "tests-ai-gateway: expected success, received skipped",
+      "tests-ai-gateway-guardrail-rules: expected success, received skipped",
       "test-worker-llm-connections: expected success, received skipped",
       "test-ai-gateway-e2e: expected success, received skipped",
     ],

@@ -29,5 +29,5 @@ export const [listProjectsTool, handleListProjects] = defineTool({
         };
       },
     }),
-  readOnlyHint: true,
+  annotations: { readOnlyHint: true },
 });
