@@ -2255,7 +2255,9 @@ jobs:
   snyk-container-release:
     needs: publish-docker-image-release
     # A failed matrix leg can still leave other images published. Each scan verifies its image against the release commit.
-    if: "!cancelled() && (needs.publish-docker-image-release.result == 'success' || needs.publish-docker-image-release.result == 'failure') && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')"
+    # Fork: scans with upstream's Snyk environment and Blacksmith runner, which
+    # only the upstream repository has.
+    if: "!cancelled() && github.repository == 'langfuse/langfuse' && (needs.publish-docker-image-release.result == 'success' || needs.publish-docker-image-release.result == 'failure') && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')"
     runs-on: blacksmith-4vcpu-ubuntu-2404
     environment: snyk
     continue-on-error: true
