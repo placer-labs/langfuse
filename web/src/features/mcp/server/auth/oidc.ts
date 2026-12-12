@@ -317,7 +317,6 @@ export async function resolveOidcContextFromRequest(
     orgId,
     userId: user.id,
     apiKeyId: `${OIDC_API_KEY_ID_PREFIX}${user.id}`,
-    accessLevel: "project",
     publicKey: "oidc",
     plan: principalOrg.plan,
     rateLimitOverrides: principalOrg.rateLimitOverrides,
