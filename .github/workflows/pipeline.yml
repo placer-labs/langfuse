@@ -593,7 +593,9 @@ jobs:
     # at run creation, so this job starts immediately (!cancelled() lets the
     # condition evaluate despite the skipped dependency).
     if: ${{ !cancelled() && (github.event_name != 'push' || needs.pre-job.outputs.should_skip != 'true') }}
-    timeout-minutes: 10
+    # Fork: upstream runs this on 8 vCPUs; on the fork's 4-vCPU runner the
+    # full suite took just over 10 minutes.
+    timeout-minutes: 20
     env:
       VITEST_MAX_WORKERS: "4"
       NODE_ENV: test
@@ -2255,7 +2257,9 @@ jobs:
   snyk-container-release:
     needs: publish-docker-image-release
     # A failed matrix leg can still leave other images published. Each scan verifies its image against the release commit.
-    if: "!cancelled() && (needs.publish-docker-image-release.result == 'success' || needs.publish-docker-image-release.result == 'failure') && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')"
+    # Fork: scans with upstream's Snyk environment and Blacksmith runner, which
+    # only the upstream repository has.
+    if: "!cancelled() && github.repository == 'langfuse/langfuse' && (needs.publish-docker-image-release.result == 'success' || needs.publish-docker-image-release.result == 'failure') && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')"
     runs-on: blacksmith-4vcpu-ubuntu-2404
     environment: snyk
     continue-on-error: true

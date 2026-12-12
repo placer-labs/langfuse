@@ -32,7 +32,10 @@ import { type Policy } from "@/src/features/rbac/types";
 const ORG_PREFIX = "organization/";
 
 const PROJECT_ID_HEADER = "x-langfuse-project-id";
-export const PROJECT_ID_ARG = "projectId";
+
+// Same name as upstream's projectIdArgument; importing it would load the whole
+// MCP tool registry here.
+const PROJECT_ID_ARG = "projectId";
 
 type CachedJwks = {
   issuer: string;
@@ -215,13 +218,6 @@ export async function resolveOidcContextFromRequest(
   req: NextApiRequest,
   token: string,
 ): Promise<ServerContext> {
-  // Legacy and shadow modes fall back to the API-key decision, ignoring the role.
-  if (env.API_AUTH_MIGRATION !== "enforce") {
-    throw new UnauthorizedError(
-      "OIDC authentication requires API_AUTH_MIGRATION=enforce",
-    );
-  }
-
   const payload = await verifyOidcToken(token);
   const email = extractVerifiedEmail(payload);
 
@@ -317,7 +313,6 @@ export async function resolveOidcContextFromRequest(
     orgId,
     userId: user.id,
     apiKeyId: `${OIDC_API_KEY_ID_PREFIX}${user.id}`,
-    accessLevel: "project",
     publicKey: "oidc",
     plan: principalOrg.plan,
     rateLimitOverrides: principalOrg.rateLimitOverrides,

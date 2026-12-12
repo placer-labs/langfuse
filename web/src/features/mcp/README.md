@@ -151,8 +151,7 @@ MCP_AUTH_OIDC_JWKS_URI=                    # optional; defaults to jwks_uri from
 MCP_AUTH_OIDC_ALLOWED_EMAIL_DOMAINS=example.com   # optional; comma-separated, unset allows any domain
 ```
 
-OIDC is refused unless `API_AUTH_MIGRATION=enforce` (the default), so every
-tool call is checked against the user's project role. Users are matched
+Every tool call is checked against the user's project role. Users are matched
 by the token's `email`, which must carry `email_verified: true`.
 
 The email is the identity: anyone who can get the issuer to sign a token
