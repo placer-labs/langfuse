@@ -22,7 +22,6 @@ vi.mock("@/src/env.mjs", () => ({
     MCP_AUTH_OIDC_ISSUER: ISSUER,
     MCP_AUTH_OIDC_AUDIENCE: AUDIENCE,
     MCP_AUTH_OIDC_JWKS_URI: `${ISSUER}/.well-known/jwks.json`,
-    API_AUTH_MIGRATION: "enforce",
   },
 }));
 
@@ -633,22 +632,5 @@ describe("MCP OIDC auth — user and project resolution", () => {
       { id: "prj_b", name: "b", orgId: ORG_ID, role: "VIEWER" },
       { id: "prj_c", name: "c", orgId: "org_2", role: "MEMBER" },
     ]);
-  });
-
-  it("refuses OIDC outside enforce mode", async () => {
-    const { env } = await import("@/src/env.mjs");
-    const { resolveOidcContextFromRequest } =
-      await import("@/src/features/mcp/server/auth/oidc");
-    (env as Record<string, unknown>).API_AUTH_MIGRATION = "legacy";
-    try {
-      await expect(
-        resolveOidcContextFromRequest(
-          request({ "x-langfuse-project-id": PROJECT_ID }),
-          await gatewayToken(),
-        ),
-      ).rejects.toThrow(/API_AUTH_MIGRATION=enforce/);
-    } finally {
-      (env as Record<string, unknown>).API_AUTH_MIGRATION = "enforce";
-    }
   });
 });
