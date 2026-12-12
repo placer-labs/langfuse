@@ -32,7 +32,10 @@ import { type Policy } from "@/src/features/rbac/types";
 const ORG_PREFIX = "organization/";
 
 const PROJECT_ID_HEADER = "x-langfuse-project-id";
-export const PROJECT_ID_ARG = "projectId";
+
+// Same name as upstream's projectIdArgument; importing it would load the whole
+// MCP tool registry here.
+const PROJECT_ID_ARG = "projectId";
 
 type CachedJwks = {
   issuer: string;
