@@ -38,9 +38,6 @@ import { BaseError } from "@langfuse/shared";
 import { ZodError } from "zod";
 import { isUserInputError } from "@/src/features/mcp/core/errors";
 
-// Bootstrap MCP features - registers all tools at module load time
-import "@/src/features/mcp/server/bootstrap";
-
 /**
  * MCP API Route Handler
  *
@@ -130,6 +127,12 @@ export default async function handler(
       } else if (isUserInputError(error) || error instanceof ZodError) {
         // User-caused errors (invalid input, validation failures)
         status = 400;
+      }
+
+      // The MCP server has no OAuth discovery, so the challenge header is how
+      // a client learns that it must send Basic auth.
+      if (status === 401) {
+        res.setHeader("WWW-Authenticate", 'Basic realm="Langfuse MCP"');
       }
 
       res.status(status).json({

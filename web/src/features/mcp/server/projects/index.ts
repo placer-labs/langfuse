@@ -1,4 +1,4 @@
-import type { McpFeatureModule } from "../registry";
+import type { McpFeatureModule } from "../tools";
 import { handleListProjects, listProjectsTool } from "./tools/listProjects";
 
 export const projectsFeature = {

@@ -13,6 +13,7 @@
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
@@ -38,6 +39,7 @@ pub struct OtelProcessingContext {
     pub file_key: String,
     pub now: String,
     pub is_langfuse_internal: bool,
+    pub shadow_timings: Option<bool>,
 }
 impl OtelProcessingContext {
     fn into_configs(self) -> (EventBuildConfig, StorageContext) {
@@ -173,7 +175,9 @@ impl Pipeline {
 
 #[napi]
 pub struct RustOtelBatch {
+    shadow_timings: bool,
     state: Arc<Mutex<Option<Pipeline>>>,
+    evaluation_rows: Arc<Mutex<EvaluationRows>>,
 }
 
 #[napi(object)]
@@ -263,9 +267,36 @@ pub struct FinalizedOtelEvent {
 #[napi(object, object_from_js = false)]
 pub struct FinalizedOtelBatch {
     pub events: Vec<FinalizedOtelEvent>,
-    /// Evaluation snapshots preserve full fields before oversized-field replacements.
-    #[napi(ts_type = "object[]")]
-    pub evaluation_rows: Vec<serde_json::Value>,
+    /// The columns named by `evaluationFilterColumns`, as JSON arrays that together hold one
+    /// object per event, in event order. A large batch spans several texts because a single one
+    /// could exceed the longest string JavaScript can hold. The full rows stay in the batch for
+    /// `takeEvaluationRow`.
+    pub evaluation_filter_rows: Option<Vec<String>>,
+}
+
+/// Evaluation snapshots outlive the pipeline so Node copies only the rows a rule selects.
+/// They preserve full fields before oversized-field replacements.
+#[derive(Default)]
+struct EvaluationRows {
+    rows: Vec<serde_json::Value>,
+    /// Columns Node already received in the filter rows; a taken row leaves them out.
+    filter_columns: Vec<String>,
+    /// Bytes reported for `rows` at finalization. They are released together when the rows are
+    /// dropped, so taking a row needs no accounting on Node's main thread.
+    retained: usize,
+    memory: Option<Arc<NativeMemory>>,
+}
+
+/// Where finalization keeps the evaluation snapshots, and the columns Node asked for as
+/// filter rows.
+type EvaluationRequest = (Arc<Mutex<EvaluationRows>>, Vec<String>);
+
+impl Drop for EvaluationRows {
+    fn drop(&mut self) {
+        if let Some(memory) = &self.memory {
+            memory.release(self.retained);
+        }
+    }
 }
 
 #[napi(object, object_from_js = false)]
@@ -282,6 +313,28 @@ pub struct OtelCompletion {
     pub overflow_requests: Vec<OtelOverflowRequest>,
 }
 
+fn pipeline_task<T: Send + ToNapiValue + TypeName + 'static>(
+    shadow_stage: Option<&'static str>,
+    work: impl FnOnce() -> NativeResult<T> + Send + 'static,
+) -> AsyncTask<OwnedTask<T>> {
+    AsyncTask::new(OwnedTask::new(move || {
+        let Some(stage) = shadow_stage else {
+            return work();
+        };
+        let started = Instant::now();
+        let result = work();
+        let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+        if result.is_ok() {
+            metrics::histogram!(
+                "langfuse.shadow.ingestion.otel.stage_duration_ms",
+                "stage" => stage, "scope" => "native"
+            )
+            .record(elapsed_ms);
+        }
+        result
+    }))
+}
+
 #[napi]
 impl EarlyOtelBatch {
     /// Parse the compact document and return media and lookup requests for Node.
@@ -293,7 +346,9 @@ impl EarlyOtelBatch {
     ) -> napi::Result<AsyncTask<OwnedTask<PreparedOtelBatch>>> {
         let pipeline_memory = Arc::new(NativeMemory::new(&env, 0)?);
         let source = self.take_data().map_err(|error| to_js_error(env, error))?;
-        Ok(AsyncTask::new(OwnedTask::new(move || {
+        let shadow_timings = context.shadow_timings.unwrap_or(false);
+        let stage = shadow_timings.then_some("process");
+        Ok(pipeline_task(stage, move || {
             let (build_config, storage_context) = context.into_configs();
             let mut events = parse_events(&source, &build_config)?;
             media::restore_lookup_fields(&mut events, &source.media)?;
@@ -304,7 +359,9 @@ impl EarlyOtelBatch {
             pipeline.lookups = lookups;
             pipeline.refresh_memory();
             let batch = RustOtelBatch {
+                shadow_timings,
                 state: Arc::new(Mutex::new(Some(pipeline))),
+                evaluation_rows: Arc::default(),
             };
             Ok(PreparedOtelBatch {
                 batch,
@@ -312,17 +369,22 @@ impl EarlyOtelBatch {
                 lookup_requests,
                 trace_ids,
             })
-        })))
+        }))
     }
 }
 
 impl RustOtelBatch {
+    fn evaluation_request(&self, filter_columns: Option<Vec<String>>) -> Option<EvaluationRequest> {
+        filter_columns.map(|filter_columns| (Arc::clone(&self.evaluation_rows), filter_columns))
+    }
+
     fn run<T: Send + ToNapiValue + TypeName + 'static>(
         &self,
+        shadow_stage: Option<&'static str>,
         work: impl FnOnce(&mut Pipeline) -> NativeResult<T> + Send + 'static,
     ) -> AsyncTask<OwnedTask<T>> {
         let state = Arc::clone(&self.state);
-        AsyncTask::new(OwnedTask::new(move || {
+        pipeline_task(shadow_stage, move || {
             let mut guard = state
                 .lock()
                 .map_err(|_| failure("OTEL processing lock poisoned"))?;
@@ -339,7 +401,7 @@ impl RustOtelBatch {
                 guard.take();
             }
             result
-        }))
+        })
     }
 }
 
@@ -351,22 +413,55 @@ impl RustOtelBatch {
         &self,
         env: &'env Env,
     ) -> napi::Result<Either<AsyncTask<OwnedTask<()>>, PromiseRaw<'env, ()>>> {
-        if self.state.try_lock().is_ok_and(|state| state.is_none()) {
+        if self.state.try_lock().is_ok_and(|state| state.is_none())
+            && self
+                .evaluation_rows
+                .try_lock()
+                .is_ok_and(|evaluation| evaluation.rows.is_empty())
+        {
             return PromiseRaw::resolve(env, ()).map(Either::B);
         }
         let state = Arc::clone(&self.state);
+        let evaluation_rows = Arc::clone(&self.evaluation_rows);
         Ok(Either::A(AsyncTask::new(OwnedTask::new(move || {
             state
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .take();
+            drop(std::mem::take(
+                &mut *evaluation_rows
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            ));
             Ok(())
         }))))
     }
 
+    /// Move one evaluation snapshot to JavaScript, without the columns its filter row already
+    /// carries. Each row can be taken once, before disposal.
+    #[napi(ts_return_type = "object")]
+    pub fn take_evaluation_row(&self, env: Env, index: u32) -> napi::Result<serde_json::Value> {
+        let mut evaluation = self
+            .evaluation_rows
+            .lock()
+            .map_err(|_| to_js_error(env, failure("OTEL processing lock poisoned")))?;
+        let mut row = evaluation
+            .rows
+            .get_mut(index as usize)
+            .map(std::mem::take)
+            .filter(|row| !row.is_null())
+            .ok_or_else(|| to_js_error(env, failure("evaluation row is unavailable")))?;
+        if let serde_json::Value::Object(columns) = &mut row {
+            for column in &evaluation.filter_columns {
+                columns.swap_remove(column);
+            }
+        }
+        Ok(row)
+    }
+
     #[napi(ts_return_type = "Promise<Buffer>")]
     pub fn media_body(&self, index: u32) -> AsyncTask<OwnedTask<Buffer>> {
-        self.run(move |state| {
+        self.run(None, move |state| {
             media::media_entry(state, index)?
                 .decode()
                 .map(Buffer::from)
@@ -375,9 +470,10 @@ impl RustOtelBatch {
     }
 
     /// Apply media results and one lookup result per lookup request; return final handles or
-    /// oversized-field upload requests.
+    /// oversized-field upload requests. With `evaluationFilterColumns`, the batch keeps an
+    /// evaluation snapshot of every row and returns those columns of each as filter rows.
     #[napi(
-        ts_args_type = "mediaResults: OtelMediaResolution[], lookups: EncodedOtelLookups, overflowLimitBytes: number | undefined, includeEvaluationRows: boolean, traceActivityIds?: string[]",
+        ts_args_type = "mediaResults: OtelMediaResolution[], lookups: EncodedOtelLookups, overflowLimitBytes: number | undefined, evaluationFilterColumns: string[] | undefined, traceActivityIds?: string[]",
         ts_return_type = "Promise<OtelCompletion>"
     )]
     pub fn complete(
@@ -385,7 +481,7 @@ impl RustOtelBatch {
         media_results: Vec<OtelMediaResolution>,
         lookups: EncodedOtelLookups,
         overflow_limit_bytes: Option<f64>,
-        include_evaluation_rows: bool,
+        evaluation_filter_columns: Option<Vec<String>>,
         trace_activity_ids: Option<Vec<String>>,
     ) -> AsyncTask<OwnedTask<OtelCompletion>> {
         // The typed arrays in `lookups` remain JavaScript's memory, which it can write to while
@@ -395,7 +491,8 @@ impl RustOtelBatch {
             lengths: lookups.lengths.to_vec(),
             numbers: lookups.numbers.to_vec(),
         };
-        self.run(move |state| {
+        let evaluation = self.evaluation_request(evaluation_filter_columns);
+        self.run(self.shadow_timings.then_some("complete"), move |state| {
             let lookups = lookups::decode(&lookups)?;
             validate_completion(state, &media_results, lookups.len(), overflow_limit_bytes)?;
             media::resolve_media_inner(state, media_results)?;
@@ -403,7 +500,7 @@ impl RustOtelBatch {
             rows::finalize_or_request_overflow(
                 state,
                 overflow_limit_bytes,
-                include_evaluation_rows,
+                evaluation,
                 trace_activity_ids,
             )
         })
@@ -411,7 +508,7 @@ impl RustOtelBatch {
 
     #[napi(ts_return_type = "Promise<Buffer>")]
     pub fn overflow_body(&self, index: u32) -> AsyncTask<OwnedTask<Buffer>> {
-        self.run(move |state| {
+        self.run(None, move |state| {
             let request = state
                 .overflow_requests
                 .get(index as usize)
@@ -427,11 +524,12 @@ impl RustOtelBatch {
     pub fn finalize(
         &self,
         overflow: Vec<OtelMediaResolution>,
-        include_evaluation_rows: bool,
+        evaluation_filter_columns: Option<Vec<String>>,
         trace_activity_ids: Option<Vec<String>>,
     ) -> AsyncTask<OwnedTask<FinalizedOtelBatch>> {
-        self.run(move |state| {
-            rows::finalize_inner(state, overflow, include_evaluation_rows, trace_activity_ids)
+        let evaluation = self.evaluation_request(evaluation_filter_columns);
+        self.run(None, move |state| {
+            rows::finalize_inner(state, overflow, evaluation, trace_activity_ids)
         })
     }
 }
