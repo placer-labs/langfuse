@@ -3,12 +3,14 @@ import { handleListProjects, listProjectsTool } from "./tools/listProjects";
 
 export const projectsFeature = {
   name: "projects",
-  description: "List the projects an OIDC user can access",
+  description: "List the projects the API key or OIDC user can access",
+  // A project-bound key has nothing to choose between. OIDC users pick a
+  // project per tool call, so they always get the tool.
+  isEnabled: (context) => context.authMethod === "oidc" || !context.projectId,
   tools: [
     {
       definition: listProjectsTool,
       handler: handleListProjects,
     },
   ],
-  isEnabled: (context) => context.authMethod === "oidc",
 } as const satisfies McpFeatureModule;

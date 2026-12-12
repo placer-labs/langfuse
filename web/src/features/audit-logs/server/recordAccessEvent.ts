@@ -24,7 +24,7 @@ import { toApiKeyActor, toUserActor } from "@/src/features/audit-logs/auditLog";
 import { isAuditLogEnabled } from "@/src/features/audit-logs/isAuditLogEnabled";
 import { recordTraceViewAudit } from "@/src/features/audit-logs/recordTraceViewAudit";
 import { env } from "@/src/env.mjs";
-import { type ServerContext } from "@/src/features/mcp/types";
+import { type AuthorizedServerContext } from "@/src/features/mcp/types";
 
 /** What a route returned: the resource it read, typed refs to every resource in the response, and the validated request input. */
 export type AccessRead = {
@@ -268,7 +268,7 @@ export async function recordPublicApiAccess(
  * before returning the data: a failed write fails the tool call.
  */
 export async function recordMcpAccess(
-  context: ServerContext,
+  context: AuthorizedServerContext,
   read: AccessRead,
 ): Promise<void> {
   await recordApiKeyAccess(
