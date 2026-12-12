@@ -30,6 +30,8 @@ vi.mock("@langfuse/shared/src/db", () => ({
     user: { findUnique: vi.fn() },
     project: { findUnique: vi.fn(), findMany: vi.fn() },
     organization: { findUnique: vi.fn() },
+    // Group role assignments (SCIM groups); none in these tests.
+    roleAssignment: { findMany: vi.fn().mockResolvedValue([]) },
   },
 }));
 
@@ -333,8 +335,7 @@ describe("MCP OIDC auth — user and project resolution", () => {
   it("resolves a project-scoped user context the policy core enforces", async () => {
     const { resolveOidcContextFromRequest } =
       await import("@/src/features/mcp/server/auth/oidc");
-    const { shadowAuthorize } =
-      await import("@/src/features/public-api/server/shadowAuth");
+    const { authorizeProject } = await import("@/src/features/rbac/authorize");
     const context = await resolveOidcContextFromRequest(
       request({ "x-langfuse-project-id": PROJECT_ID }),
       await gatewayToken(),
@@ -353,15 +354,7 @@ describe("MCP OIDC auth — user and project resolution", () => {
     });
 
     const check = (action: string, projectId = PROJECT_ID) =>
-      shadowAuthorize({
-        ctx: context.auth,
-        action: action as never,
-        resource: { projectId },
-        legacyDecision: {
-          success: true,
-          scope: { accessLevel: "project" },
-        },
-      }).success;
+      authorizeProject(context.auth, action as never, projectId).success;
     expect(check("prompts:read")).toBe(true);
     expect(check("prompts:CUD")).toBe(false);
     expect(check("prompts:read", "prj_other")).toBe(false);
@@ -385,8 +378,7 @@ describe("MCP OIDC auth — user and project resolution", () => {
     await givenAssignments(roles(r));
     const { resolveOidcContextFromRequest } =
       await import("@/src/features/mcp/server/auth/oidc");
-    const { shadowAuthorize } =
-      await import("@/src/features/public-api/server/shadowAuth");
+    const { authorizeProject } = await import("@/src/features/rbac/authorize");
     const result = resolveOidcContextFromRequest(
       request({ "x-langfuse-project-id": PROJECT_ID }),
       await gatewayToken(),
@@ -397,12 +389,7 @@ describe("MCP OIDC auth — user and project resolution", () => {
     }
     const context = await result;
     const can = (action: string) =>
-      shadowAuthorize({
-        ctx: context.auth,
-        action: action as never,
-        resource: { projectId: PROJECT_ID },
-        legacyDecision: { success: true, scope: { accessLevel: "project" } },
-      }).success;
+      authorizeProject(context.auth, action as never, PROJECT_ID).success;
     expect(can("prompts:read")).toBe(true);
     expect(can("prompts:CUD")).toBe(expected === "write");
   });
