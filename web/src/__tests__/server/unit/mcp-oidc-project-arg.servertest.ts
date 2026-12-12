@@ -18,6 +18,7 @@ vi.mock("@/src/features/mcp/server/tools", () => ({
   getEnabledTool: vi.fn(),
   getEnabledTools: vi.fn(),
   canCallTool: () => true,
+  projectIdArgument: "projectId",
 }));
 
 const baseContext: ServerContext = {
@@ -25,12 +26,28 @@ const baseContext: ServerContext = {
   orgId: "org-1",
   userId: "user-1",
   apiKeyId: "oidc:user-1",
-  accessLevel: "project",
   publicKey: "oidc",
   plan: "oss",
   rateLimitOverrides: [],
   accessAuditLogEnabled: false,
   authMethod: "oidc",
+  auth: {
+    principal: {
+      kind: "user",
+      userId: "user-1",
+      organizations: [
+        {
+          orgId: "org-1",
+          organizationCreatedAt: "2026-01-01T00:00:00.000Z",
+          plan: "oss",
+          rateLimitOverrides: [],
+          projectIds: ["project-1"],
+          isIngestionSuspended: false,
+        },
+      ],
+    },
+    policies: [],
+  },
 };
 
 const received = vi.fn();
