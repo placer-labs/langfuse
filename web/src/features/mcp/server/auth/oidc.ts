@@ -215,13 +215,6 @@ export async function resolveOidcContextFromRequest(
   req: NextApiRequest,
   token: string,
 ): Promise<ServerContext> {
-  // Legacy and shadow modes fall back to the API-key decision, ignoring the role.
-  if (env.API_AUTH_MIGRATION !== "enforce") {
-    throw new UnauthorizedError(
-      "OIDC authentication requires API_AUTH_MIGRATION=enforce",
-    );
-  }
-
   const payload = await verifyOidcToken(token);
   const email = extractVerifiedEmail(payload);
 
