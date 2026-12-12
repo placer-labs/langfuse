@@ -593,7 +593,9 @@ jobs:
     # at run creation, so this job starts immediately (!cancelled() lets the
     # condition evaluate despite the skipped dependency).
     if: ${{ !cancelled() && (github.event_name != 'push' || needs.pre-job.outputs.should_skip != 'true') }}
-    timeout-minutes: 10
+    # Fork: upstream runs this on 8 vCPUs; on the fork's 4-vCPU runner the
+    # full suite took just over 10 minutes.
+    timeout-minutes: 20
     env:
       VITEST_MAX_WORKERS: "4"
       NODE_ENV: test
