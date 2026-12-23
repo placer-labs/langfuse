@@ -15,6 +15,7 @@ export const [
   name: "batchCreateQueueItems",
   description: `Add up to ${MAX_BATCH_CREATE_ANNOTATION_QUEUE_ITEMS} annotation queue items, traces or observations to review, to one queue. Either all items are added or none.`,
   action: "annotationQueues:CUD",
+  annotations: { readOnlyHint: false, destructiveHint: false },
   baseSchema: BatchCreateAnnotationQueueItemsToolSchema,
   inputSchema: BatchCreateAnnotationQueueItemsToolSchema,
   handler: async (input, context) =>

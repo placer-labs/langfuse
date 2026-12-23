@@ -23,6 +23,7 @@ export const [createAnnotationQueueTool, handleCreateAnnotationQueue] =
     description:
       "Create an annotation queue, a worklist that collects trace or observation items for human review and scoring.",
     action: "annotationQueues:CUD",
+    annotations: { readOnlyHint: false, destructiveHint: false },
     baseSchema: CreateAnnotationQueueBaseSchema,
     inputSchema: CreateAnnotationQueueBody,
     handler: async (input, context) =>

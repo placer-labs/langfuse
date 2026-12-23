@@ -12,6 +12,11 @@ export const [submitFeedbackTool, handleSubmitFeedback] = defineTool({
     "Do not include secrets, credentials, customer/project data, trace payloads, or unrelated context; the only contact detail to include is an explicitly provided reply email.",
   ].join("\n"),
   action: "feedback:create",
+  annotations: {
+    readOnlyHint: false,
+    destructiveHint: false,
+    openWorldHint: true,
+  },
   baseSchema: PostFeedbackBody,
   inputSchema: PostFeedbackBody,
   handler: async (input, context) =>

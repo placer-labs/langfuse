@@ -56,6 +56,8 @@ export const [runBatchEvaluationTool, handleRunBatchEvaluation] = defineTool({
     "The run is queued and processed asynchronously; this returns the batch action id. Results are written as scores on the evaluated observations, and each score and evaluator trace carries the batch action id as batch_action_id metadata.",
     "This executes every selected evaluator on every selected observation and may incur model or code execution cost.",
   ].join(" "),
+  // No annotations on purpose: under the MCP spec that means "may be
+  // destructive", so clients ask before queueing paid evaluations in bulk.
   action: "evaluationRule:CUD",
   baseSchema: RunBatchEvaluationBaseSchema,
   inputSchema: RunBatchEvaluationInputSchema,
