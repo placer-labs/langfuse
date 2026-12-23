@@ -41,7 +41,11 @@ import {
   isAppToolResult,
   MCP_APPS_EXTENSION,
 } from "../core/mcp-app";
-import { contextWithLangfuseProps, logger } from "@langfuse/shared/src/server";
+import {
+  contextWithLangfuseProps,
+  logger,
+  recordDistribution,
+} from "@langfuse/shared/src/server";
 import { context as otelContext } from "@opentelemetry/api";
 import { langfuseSkills } from "@/src/features/mcp/server/skills/resources";
 import { registerWidgetAppResource } from "@/src/features/mcp/server/apps/resources";
@@ -68,6 +72,20 @@ export const getMcpServerInstructions = (): string =>
   isProductFeedbackAvailable()
     ? [...MCP_SERVER_INSTRUCTIONS, MCP_FEEDBACK_INSTRUCTION].join("\n")
     : MCP_SERVER_INSTRUCTIONS.join("\n");
+
+/**
+ * Records what a `tools/list` response costs the client: the number of tools
+ * as `langfuse.mcp.tools_list.tool_count` and the serialized size as
+ * `langfuse.mcp.tools_list.response_bytes`, a proxy for the context the
+ * definitions take when a client loads them all up front.
+ */
+const recordToolsList = (tools: unknown[]) => {
+  recordDistribution("langfuse.mcp.tools_list.tool_count", tools.length);
+  recordDistribution(
+    "langfuse.mcp.tools_list.response_bytes",
+    Buffer.byteLength(JSON.stringify({ tools })),
+  );
+};
 
 /**
  * Create and configure the MCP server instance.
@@ -150,6 +168,8 @@ export async function createMcpServer(
       toolNames: tools.map((t) => t.name),
     });
 
+    recordToolsList(tools);
+
     return { tools };
   });
 
@@ -207,6 +227,7 @@ export async function createMcpServer(
       registeredTool.definition.action,
       context,
       args,
+      registeredTool.definition.additionalActions,
     );
     if (context.inAppAgent?.permissions === "automation") {
       await context.inAppAgent.assertToolAccess(name);
@@ -304,16 +325,19 @@ function withFormattedErrors<TArgs extends unknown[], TResult>(
   };
 }
 
-/** assertToolAuthorized authorizes action in the call's project and returns the context the tool runs in. */
+/** Authorize every required action in the project the call names. */
 function assertToolAuthorized(
   action: ToolDefinition["action"],
   context: ServerContext,
   args: Record<string, unknown> | undefined,
+  additionalActions: ToolDefinition["additionalActions"] = [],
 ): ServerContext | AuthorizedServerContext {
   if (action === __dangerouslySkipAuthz) return context;
   const projectId = requireProjectId(context, args);
-  const decision = authorizeProject(context.auth, action, projectId);
-  if (!decision.success) throw decision.error;
+  for (const required of [action, ...additionalActions]) {
+    const decision = authorizeProject(context.auth, required, projectId);
+    if (!decision.success) throw decision.error;
+  }
   return { ...context, projectId };
 }
 

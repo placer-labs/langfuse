@@ -1,4 +1,6 @@
 import { type MultiQueryTab } from "@langfuse/shared/dashboards";
+import { categoriesFitPalette } from "@/src/features/widgets/chart-library/prepareCategoryBars";
+import { numberTileStatus } from "@/src/features/widgets/chart-library/prepareBigNumber";
 import { type Visualization } from "@/src/components/design-system/charts/VisualizationFrame/VisualizationFrame";
 import { type MetricFormatterFunction } from "@/src/features/widgets/chart-library/chart-props";
 import {
@@ -8,6 +10,19 @@ import {
 } from "@/src/features/widgets/chart-library/utils";
 import { isFormulaSeriesId } from "./multiQueryFormulas";
 import { type MultiQuerySeries, type MultiQueryValue } from "./multiQueryModel";
+
+/**
+ * A bar or top list past the palette shares one colour, so a per-series swatch
+ * would name the wrong bar. Time-series charts keep a swatch per series.
+ */
+export function multiQuerySeriesLegend(
+  chartType: MultiQueryTab["display"]["chartType"],
+  seriesCount: number,
+) {
+  if (chartType === "VERTICAL_BAR" || chartType === "HORIZONTAL_BAR")
+    return categoriesFitPalette(seriesCount);
+  return true;
+}
 
 /** Counts and dimensionless numbers share an axis without changing formula units. */
 export const chartUnitGroup = (unit: string | undefined) =>
@@ -59,16 +74,18 @@ export function prepareMultiQueryUnitVisualization(
   const unit = series[0]?.unit;
   if (config.display.chartType === "NUMBER") {
     const value = rows[0]?.value;
-    return value === null || value === undefined
-      ? { type: "empty", message: "No measured value" }
-      : {
-          type: "number",
-          value,
-          valueFormatter: multiQueryNumberFormatter(
-            unit,
-            isFormulaSeriesId(rows[0]?.seriesId ?? ""),
-          ),
-        };
+    if (value === null || value === undefined)
+      return { type: "empty", message: "No measured value" };
+    const status = numberTileStatus(value, config.display.thresholds);
+    return {
+      type: "number",
+      value,
+      valueFormatter: multiQueryNumberFormatter(
+        unit,
+        isFormulaSeriesId(rows[0]?.seriesId ?? ""),
+      ),
+      ...(status ? { tone: status.color, statusLabel: status.label } : {}),
+    };
   }
   if (
     series.length > 0 &&
@@ -137,16 +154,22 @@ export function prepareMultiQueryUnitVisualization(
         (seriesOrder.get(a.seriesId) ?? 0) - (seriesOrder.get(b.seriesId) ?? 0)
       );
     });
-  if (content.type === "bar" || content.type === "horizontal-bar")
+  if (content.type === "bar" || content.type === "horizontal-bar") {
+    // A repeated palette slot no longer names a bar, so past the limit every
+    // bar takes the chart colour and the label carries the identity.
+    const identifyByColor = categoriesFitPalette(ordered.length);
     return {
       ...content,
       data: ordered.map((row) => ({
         label: byId.get(row.seriesId)?.label ?? row.queryLabel,
         value: row.value,
-        color: byId.get(row.seriesId)?.fillColor,
+        ...(identifyByColor
+          ? { color: byId.get(row.seriesId)?.fillColor }
+          : {}),
       })),
       ...(content.type === "bar" ? { legend: undefined } : {}),
     };
+  }
   if (content.type === "pie" && content.variant !== "loading")
     return {
       ...content,
