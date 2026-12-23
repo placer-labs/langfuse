@@ -317,6 +317,8 @@ describe("MCP OIDC auth — user and project resolution", () => {
     const { prisma } = await import("@langfuse/shared/src/db");
     vi.mocked(prisma.user.findUnique).mockResolvedValue({
       id: "user_1",
+      name: "User One",
+      email: "user@example.com",
     } as never);
     vi.mocked(prisma.project.findUnique).mockResolvedValue({
       orgId: ORG_ID,
@@ -350,7 +352,7 @@ describe("MCP OIDC auth — user and project resolution", () => {
     });
     expect(context.auth?.principal).toMatchObject({
       kind: "user",
-      userId: "user_1",
+      user: { id: "user_1", email: "user@example.com" },
     });
 
     const check = (action: string, projectId = PROJECT_ID) =>

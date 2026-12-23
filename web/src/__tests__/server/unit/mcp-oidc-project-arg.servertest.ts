@@ -34,7 +34,7 @@ const baseContext: ServerContext = {
   auth: {
     principal: {
       kind: "user",
-      userId: "user-1",
+      user: { id: "user-1", name: null, email: "user@example.com" },
       organizations: [
         {
           orgId: "org-1",
@@ -43,6 +43,8 @@ const baseContext: ServerContext = {
           rateLimitOverrides: [],
           projectIds: ["project-1"],
           isIngestionSuspended: false,
+          accessAuditLogEnabled: false,
+          supportAccess: false,
         },
       ],
     },

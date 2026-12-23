@@ -224,7 +224,10 @@ export async function resolveOidcContextFromRequest(
   let projectId = requestedProjectId(req);
 
   const [user, requestedProject] = await Promise.all([
-    prisma.user.findUnique({ where: { email }, select: { id: true } }),
+    prisma.user.findUnique({
+      where: { email },
+      select: { id: true, name: true, email: true },
+    }),
     projectId
       ? prisma.project.findUnique({
           where: { id: projectId },
@@ -300,6 +303,8 @@ export async function resolveOidcContextFromRequest(
     projectIds: [projectId],
     isIngestionSuspended: false,
     accessAuditLogEnabled: organization.accessAuditLogEnabled,
+    // Support access is a web session feature; OIDC never grants it.
+    supportAccess: false,
   };
 
   logger.debug("MCP request authenticated via OIDC", {
@@ -323,7 +328,7 @@ export async function resolveOidcContextFromRequest(
     auth: {
       principal: {
         kind: "user",
-        userId: user.id,
+        user: { id: user.id, name: user.name, email: user.email },
         organizations: [principalOrg],
       },
       policies,
