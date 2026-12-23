@@ -18,10 +18,12 @@ import {
   mapContains,
   uniqCombined,
   uniqCombinedIf,
+  withoutDedup,
 } from "./extensions";
-import { FunctionAllowlistPlugin } from "./functions";
+import { FunctionAllowlistPlugin } from "./functionGuard";
 import { ParametricAggregateNode, asOperationNode } from "./nodes";
 import type { ClickHouseDatabase } from "./schema";
+import { TEST_FIXTURE_REASON } from "./__tests__/testFixtureReason";
 
 const db = getClickhouseKysely();
 type Eb = ExpressionBuilder<ClickHouseDatabase, "traces">;
@@ -33,20 +35,28 @@ const check = (query: { toOperationNode(): unknown }) => () =>
 
 describe("function allowlist", () => {
   // Each reads a table, stalls the server, or leaks server state.
-  it.each(["joinGet", "dictGet", "file", "sleep", "currentUser", "getSetting"])(
-    "rejects %s",
+  // Typed and OrNull/OrDefault variants are not on the allowlist, but the
+  // denial has to name them so an allowlist addition cannot reach them.
+  // One name per denial branch: prefix, exact name, underscore-canonical, and
+  // the function form of IN.
+  it.each(["dictGetString", "user", "current_database", "in"])(
+    "denies %s",
     (fn) => {
       const query = db
         .selectFrom("traces as t")
+        .$call(withoutDedup(["traces"], TEST_FIXTURE_REASON))
         .select((eb) => eb.fn(fn, [eb.ref("t.id")]).as("x"));
       expect(check(query)).toThrow(QueryCompileError);
-      expect(check(query)).toThrow(`Function "${fn}" is not on the allowlist`);
+      expect(check(query)).toThrow(
+        `Function "${fn}" reads a table or server state`,
+      );
     },
   );
 
   it("rejects an aggregate and a parametric aggregate outside the allowlist", () => {
     const aggregate = db
       .selectFrom("scores as s")
+      .$call(withoutDedup(["scores"], TEST_FIXTURE_REASON))
       .select((eb) =>
         eb.fn.agg<number>("groupBitmap", [eb.ref("s.value")]).as("x"),
       );
@@ -65,7 +75,10 @@ describe("function allowlist", () => {
         ),
       ),
     );
-    const query = db.selectFrom("scores as s").select([parametric.as("q")]);
+    const query = db
+      .selectFrom("scores as s")
+      .$call(withoutDedup(["scores"], TEST_FIXTURE_REASON))
+      .select([parametric.as("q")]);
     expect(check(query)).toThrow('Function "sequenceMatch"');
   });
 
@@ -86,6 +99,7 @@ describe("function allowlist", () => {
     (_shape, condition) => {
       const query = db
         .selectFrom("traces")
+        .$call(withoutDedup(["traces"], TEST_FIXTURE_REASON))
         .select("id")
         .where((eb) => condition(eb));
       expect(check(query)).toThrow(UnscopedRelationError);
@@ -124,9 +138,10 @@ describe("function allowlist", () => {
   it("runs inside compileClickhouseQuery", () => {
     const query = db
       .selectFrom("traces as t")
+      .$call(withoutDedup(["traces"], TEST_FIXTURE_REASON))
       .select((eb) => eb.fn("joinGet", [eb.ref("t.id")]).as("x"));
     expect(() => compileClickhouseQuery(query, "proj-1")).toThrow(
-      'Function "joinGet" is not on the allowlist',
+      'Function "joinGet" reads a table or server state',
     );
   });
 

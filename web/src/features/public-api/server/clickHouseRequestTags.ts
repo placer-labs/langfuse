@@ -13,6 +13,7 @@ import { type NextApiRequest } from "next";
  * @internal
  */
 export const DYNAMIC_API_ROUTE_TEMPLATES = [
+  "/api/organization/[orgId]/audit-logs/download",
   "/api/public/annotation-queues/[queueId]",
   "/api/public/annotation-queues/[queueId]/assignments",
   "/api/public/annotation-queues/[queueId]/items",
@@ -33,6 +34,7 @@ export const DYNAMIC_API_ROUTE_TEMPLATES = [
   "/api/public/projects/[projectId]/apiKeys",
   "/api/public/projects/[projectId]/apiKeys/[apiKeyId]",
   "/api/public/projects/[projectId]/memberships",
+  "/api/public/scim/Groups/[id]",
   "/api/public/scim/Users/[id]",
   "/api/public/score-configs/[configId]",
   "/api/public/scores/[scoreId]",
@@ -47,7 +49,8 @@ export const DYNAMIC_API_ROUTE_TEMPLATES = [
   "/api/public/unstable/skills/[skillName]",
   "/api/public/unstable/skills/[skillName]/versions/[skillVersion]",
   "/api/public/unstable/topic-facets/[facetId]",
-  "/api/public/unstable/topic-rules/[ruleId]",
+  "/api/public/unstable/topic-maps/[mapId]",
+  "/api/public/unstable/topic-maps/[mapId]/refresh",
   "/api/public/unstable/topics/[topicStableId]",
   "/api/public/v2/datasets/[datasetName]",
   "/api/public/v2/evaluation-rules/[evaluationRuleId]",
@@ -56,6 +59,7 @@ export const DYNAMIC_API_ROUTE_TEMPLATES = [
   "/api/public/v2/prompts/[promptName]",
   "/api/public/v2/prompts/[promptName]/versions/[promptVersion]",
   "/api/public/v2/scores/[scoreId]",
+  "/api/reports/[reportId]/export",
   "/api/traces/[traceId]/download",
   "/api/traces/[traceId]/observations/[observationId]/io/[field]",
 ] as const;

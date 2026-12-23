@@ -1,4 +1,6 @@
+import { reportRouter } from "@/src/features/reports/server/routers/reportRouter";
 import { createTRPCRouter } from "@/src/server/api/trpc";
+import { telemetryRouter } from "@/src/features/telemetry/server/telemetryRouter";
 import { traceRouter } from "./routers/traces";
 import { generationsRouter } from "./routers/generations";
 import { eventsRouter } from "@/src/features/events/server/eventsRouter";
@@ -8,6 +10,7 @@ import { dashboardRouter } from "@/src/features/dashboard/server/dashboard-route
 import { projectsRouter } from "@/src/features/projects/server/projectsRouter";
 import { projectApiKeysRouter } from "@/src/features/public-api/server/projectApiKeyRouter";
 import { membersRouter } from "@/src/features/rbac/server/membersRouter";
+import { groupsRouter } from "@/src/features/groups/server/groupsRouter";
 import { userRouter } from "@/src/server/api/routers/users";
 import { userAccountRouter } from "@/src/server/api/routers/userAccount";
 import { datasetRouter } from "@/src/features/datasets/server/dataset-router";
@@ -25,6 +28,7 @@ import { posthogIntegrationRouter } from "@/src/features/posthog-integration/pos
 import { mixpanelIntegrationRouter } from "@/src/features/mixpanel-integration/mixpanel-integration-router";
 import { blobStorageIntegrationRouter } from "@/src/features/blobstorage-integration/blobstorage-integration-router";
 import { externalMediaStorageRouter } from "@/src/ee/features/external-media-storage/server/router";
+import { auditLogExportRouter } from "@/src/ee/features/audit-log-export/server/auditLogExportRouter";
 import { llmApiKeyRouter } from "@/src/features/llm-api-key/server/router";
 import { organizationLlmApiKeyRouter } from "@/src/features/llm-api-key/server/organizationRouter";
 import { llmSchemaRouter } from "@/src/features/llm-schemas/server/router";
@@ -70,7 +74,9 @@ import { inAppAgentRouter } from "@/src/features/in-app-agent/server/router";
 import { v4TransitionRouter } from "@/src/features/v4/server/v4TransitionRouter";
 import { aiGatewayRouter } from "@/src/features/ai-gateway/server/router";
 import { topicsRouter } from "@/src/features/topics/server/topicsRouter";
+import { organizationTopicsRouter } from "@/src/features/topics/server/organizationTopicsRouter";
 import { skillRouter } from "@/src/features/skills/server/skill-router";
+import { featureEnablementRequestsRouter } from "@/src/features/feature-enablement-requests/server/router";
 
 /**
  * This is the primary router for your server.
@@ -78,6 +84,7 @@ import { skillRouter } from "@/src/features/skills/server/skill-router";
  * All routers added in /api/routers should be manually added here.
  */
 export const appRouter = createTRPCRouter({
+  featureEnablementRequests: featureEnablementRequestsRouter,
   topics: topicsRouter,
   annotationQueues: queueRouter,
   annotationQueueItems: queueItemRouter,
@@ -102,6 +109,7 @@ export const appRouter = createTRPCRouter({
   userAccount: userAccountRouter,
   projectApiKeys: projectApiKeysRouter,
   members: membersRouter,
+  groups: groupsRouter,
   datasets: datasetRouter,
   cloudBilling: cloudBillingRouter,
   spendAlerts: spendAlertRouter,
@@ -119,6 +127,7 @@ export const appRouter = createTRPCRouter({
   llmApiKey: llmApiKeyRouter,
   organizationLlmApiKey: organizationLlmApiKeyRouter,
   organizationModels: organizationModelRouter,
+  organizationTopics: organizationTopicsRouter,
   llmSchemas: llmSchemaRouter,
   llmTools: llmToolRouter,
   public: publicRouter,
@@ -129,8 +138,10 @@ export const appRouter = createTRPCRouter({
   commentReactions: commentReactionsRouter,
   media: mediaRouter,
   backgroundMigrations: backgroundMigrationsRouter,
+  telemetry: telemetryRouter,
   auditLogs: auditLogsRouter,
   accessAuditLog: accessAuditLogRouter,
+  auditLogExport: auditLogExportRouter,
   publicSharing: publicSharingRouter,
   table: tableRouter,
   batchAction: batchActionRouter,
@@ -150,6 +161,7 @@ export const appRouter = createTRPCRouter({
   v4Transition: v4TransitionRouter,
   aiGateway: aiGatewayRouter,
   skills: skillRouter,
+  reports: reportRouter,
 });
 
 // export type definition of API

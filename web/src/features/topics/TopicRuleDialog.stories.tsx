@@ -2,6 +2,7 @@ import { withOpenOverlay } from "@/.storybook/decorators/withOpenOverlay";
 import { useState } from "react";
 import type { FilterState } from "@langfuse/shared";
 import {
+  DEFAULT_TOPIC_FACET_OUTPUT_CONFIG,
   DEFAULT_TOPIC_FACETS,
   topicRuleFilterError,
   type TopicFacet,
@@ -25,6 +26,7 @@ const facets: TopicFacet[] = DEFAULT_TOPIC_FACETS.map((facet) => ({
   description: facet.description,
   isBuiltIn: true,
   versions: [],
+  outputConfig: DEFAULT_TOPIC_FACET_OUTPUT_CONFIG,
 }));
 
 const generations: FilterState = [
@@ -64,6 +66,7 @@ type StoryProps = {
   dailyTraces?: number | null;
   saving?: boolean;
   saveError?: string | null;
+  topicsOff?: boolean;
 };
 
 function EditScanStory({
@@ -76,6 +79,7 @@ function EditScanStory({
   dailyTraces = 1,
   saving = false,
   saveError = null,
+  topicsOff = false,
 }: StoryProps) {
   const [name, setName] = useState(initialName);
   const [filter, setFilter] = useState(initialFilter);
@@ -114,6 +118,7 @@ function EditScanStory({
       onFacetIdsChange={setFacetIds}
       paused={paused}
       onPausedChange={setPaused}
+      topicsOff={topicsOff}
       samplingPercent={samplingPercent}
       onSamplingPercentChange={setSamplingPercent}
       dailyTraces={dailyTraces}
@@ -213,5 +218,20 @@ export const PauseHidesSample = meta.story({
     ).toBeNull();
     await expect(body.queryByText("LIVE")).toBeNull();
     await expect(body.getByText("PAUSED")).toBeInTheDocument();
+  },
+});
+
+export const TopicsOff = meta.story({
+  name: "(Test) A live map shows paused and locked while Topics is off",
+  args: { topicsOff: true },
+  play: async () => {
+    const body = within(document.body);
+    const live = await body.findByRole("switch", { name: "Live updates" });
+    await expect(live).toBeDisabled();
+    await expect(live).not.toBeChecked();
+    await expect(body.getByText("PAUSED")).toBeInTheDocument();
+    await expect(
+      body.getByText(/resumes when you turn Topics back on/),
+    ).toBeInTheDocument();
   },
 });

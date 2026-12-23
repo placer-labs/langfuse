@@ -1,14 +1,14 @@
 import { useEvaluatorPromptSample } from "@/src/features/evals/v2/hooks/useEvaluatorPromptSample";
-import type { EvaluatorSetupStore } from "@/src/features/evals/v2/store/evaluatorSetupStore/evaluatorSetupStore";
+import type { AbsoluteTimeRange } from "@/src/utils/date-range-utils";
 import { PromptEditorContent } from "./PromptEditorContent";
 
 export function PromptEditor({
   projectId,
-  store,
+  timeRange,
 }: {
   projectId: string;
-  store: EvaluatorSetupStore;
+  timeRange: AbsoluteTimeRange | null;
 }) {
-  const sampleObject = useEvaluatorPromptSample({ projectId, store });
-  return <PromptEditorContent store={store} sampleObject={sampleObject} />;
+  const sampleObject = useEvaluatorPromptSample({ projectId, timeRange });
+  return <PromptEditorContent sampleObject={sampleObject} />;
 }

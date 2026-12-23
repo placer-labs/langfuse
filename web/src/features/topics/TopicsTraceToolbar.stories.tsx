@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-use-before-define */
 import { useState, type ComponentProps } from "react";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import {
@@ -13,9 +12,17 @@ import { filterTopicTraces } from "./topic-trace-filters";
 import { useTopicTraceFilters } from "./useTopicTraceFilters";
 
 const facetPersistenceProject = "storybook-topics-toolbar-facet-persistence";
+const intentTopics = [
+  { id: "billing", name: "Billing questions" },
+  { id: "setup", name: "Project setup" },
+];
+const sentimentTopics = [
+  { id: "positive", name: "Positive" },
+  { id: "negative", name: "Negative" },
+];
 const facets = [
-  { facetId: "intent", name: "Intent" },
-  { facetId: "sentiment", name: "Sentiment" },
+  { facetId: "intent", name: "Intent", topics: intentTopics },
+  { facetId: "sentiment", name: "Sentiment", topics: sentimentTopics },
 ];
 
 const MemoryQueryAdapter: QueryParamAdapterComponent = ({ children }) => {
@@ -41,7 +48,9 @@ function FacetToolbarExample() {
       </Tabs>
       <TopicsTraceToolbar
         facetName={activeFacet.name}
-        topics={topics}
+        activeFacetId={activeFacet.facetId}
+        topics={activeFacet.topics}
+        allFacets={facets}
         filters={state.filters}
         searchQuery={state.searchQuery}
         onFiltersChange={state.setFilters}
@@ -51,10 +60,7 @@ function FacetToolbarExample() {
   );
 }
 
-const topics = [
-  { id: "billing", name: "Billing questions" },
-  { id: "setup", name: "Project setup" },
-];
+const topics = intentTopics;
 const rows = [
   {
     traceId: "trace-1",
@@ -160,6 +166,27 @@ export const WithFilters = meta.story({
 });
 export const NoMatches = meta.story({ args: { searchQuery: "missing trace" } });
 
+export const UnavailableTopic = meta.story({
+  args: {
+    allFacets: [{ ...facets[0], map: { topics } }],
+    filters: [
+      {
+        column: "topics",
+        type: "categoryOptions",
+        key: "Intent",
+        operator: "any of",
+        value: ["retired-topic"],
+      },
+      {
+        column: "assignment",
+        type: "stringOptions",
+        operator: "any of",
+        value: ["assigned"],
+      },
+    ],
+  },
+});
+
 async function replaceQuery(search: HTMLElement, query: string) {
   await userEvent.click(search);
   await userEvent.clear(search);
@@ -235,6 +262,54 @@ export const Exclusions = meta.story({
     await waitFor(() =>
       expect(canvas.getByRole("status")).toHaveTextContent("4 of 4 traces"),
     );
+  },
+});
+
+export const RemoveUnavailableValue = meta.story({
+  name: "(Test) Remove only the unavailable topic from a group",
+  args: {
+    allFacets: [{ ...facets[0], map: { topics } }],
+    filters: [
+      {
+        column: "topics",
+        type: "categoryOptions",
+        key: "Intent",
+        operator: "none of",
+        value: ["billing", "retired-topic"],
+      },
+    ],
+    searchQuery: "trace-1",
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const body = within(canvasElement.ownerDocument.body);
+    await userEvent.hover(canvas.getByText("topics.Intent"));
+    await expect(await body.findByRole("tooltip")).toHaveTextContent(
+      "retired-topic",
+    );
+    await userEvent.click(
+      await canvas.findByRole("button", { name: "Remove retired-topic" }),
+    );
+    const search = canvas.getByRole("combobox", { name: "Search" });
+    await waitFor(() => expect(search).not.toHaveTextContent("retired-topic"));
+    await expect(search).toHaveTextContent("Billing questions");
+    await expect(search).toHaveTextContent("trace-1");
+    await expect(canvas.getByRole("status")).toHaveTextContent("0 of 4 traces");
+
+    // The comma spelling stays editable text instead of opening the collection picker.
+    await replaceQuery(
+      search,
+      '-topics.Intent:"Billing questions",retired-topic trace-1',
+    );
+    await userEvent.hover(canvas.getByText("topics.Intent"));
+    await userEvent.click(
+      await canvas.findByRole("button", { name: "Remove retired-topic" }),
+    );
+    await waitFor(() => expect(search).not.toHaveTextContent("retired-topic"));
+    await expect(search).toHaveTextContent(
+      '-topics.Intent:"Billing questions"',
+    );
+    await expect(search).toHaveTextContent("trace-1");
   },
 });
 
@@ -317,15 +392,13 @@ export const UnsupportedRestoredFilter = meta.story({
 });
 
 export const FacetFiltersPersist = meta.story({
-  name: "(Test) Facets Remember Their Filters",
+  name: "(Test) Map Filters Stay Across Facets",
   beforeEach: () => {
-    const storageKey = "topics-trace-filters-v2";
+    const storageKey = "topics-trace-filters-v3";
     const snapshots = JSON.parse(
       localStorage.getItem(storageKey) ?? "{}",
     ) as Record<string, unknown>;
-    for (const { facetId } of facets) {
-      delete snapshots[JSON.stringify([facetPersistenceProject, facetId])];
-    }
+    delete snapshots[JSON.stringify([facetPersistenceProject])];
     localStorage.setItem(storageKey, JSON.stringify(snapshots));
   },
   render: () => (
@@ -343,22 +416,20 @@ export const FacetFiltersPersist = meta.story({
     await waitFor(() => expect(search).toHaveTextContent("invoice"));
     await userEvent.click(canvas.getByRole("tab", { name: "Sentiment" }));
     await waitFor(() => {
-      expect(search).not.toHaveTextContent("invoice");
-      expect(canvas.queryByTestId("search-bar-token")).not.toBeInTheDocument();
-    });
-    await replaceQuery(search, "assignment:Outlier subscription");
-    await waitFor(() => expect(search).toHaveTextContent("subscription"));
-    await userEvent.click(canvas.getByRole("tab", { name: "Intent" }));
-    await waitFor(() => {
       expect(search).toHaveTextContent("invoice");
       expect(search).toHaveTextContent('topics.Intent:"Billing questions"');
-      expect(search).not.toHaveTextContent("subscription");
     });
-    await userEvent.click(canvas.getByRole("tab", { name: "Sentiment" }));
+    await replaceQuery(
+      search,
+      'topics.Intent:"Billing questions" topics.Sentiment:Negative',
+    );
+    await waitFor(() =>
+      expect(search).toHaveTextContent("topics.Sentiment:Negative"),
+    );
+    await userEvent.click(canvas.getByRole("tab", { name: "Intent" }));
     await waitFor(() => {
-      expect(search).toHaveTextContent("subscription");
-      expect(search).toHaveTextContent("assignment:Outlier");
-      expect(search).not.toHaveTextContent("invoice");
+      expect(search).toHaveTextContent('topics.Intent:"Billing questions"');
+      expect(search).toHaveTextContent("topics.Sentiment:Negative");
     });
   },
 });

@@ -25,13 +25,18 @@ export const requiredJobs = [
 ];
 
 // placer-labs fork: pipeline.yml runs these jobs only in langfuse/langfuse
-// (the AI gateway is not deployed here, and the LLM connection tests need
-// upstream's provider secrets), so the gate accepts them as skipped.
+// (the AI gateway is not deployed here, the LLM connection tests need
+// upstream's provider secrets, and the rest cover upstream-only packages the
+// fork does not change), so the gate accepts them as skipped.
 const upstreamOnlyJobs = [
   "tests-ai-gateway",
   "tests-ai-gateway-guardrail-rules",
   "test-ai-gateway-e2e",
   "test-worker-llm-connections",
+  "tests-eslint-plugin",
+  "tests-in-app-agent-sandbox-runtime",
+  "tests-storybook",
+  "build-storybook",
 ];
 
 export function evaluateGate({
@@ -120,11 +125,13 @@ function missingRequiredJobs(needs, allowedSkips, duplicate, ref) {
 }
 
 function releaseTagErrors(event, ref, needs) {
-  return event === "push" &&
-    /^refs\/tags\/v3(?:\.|$)/.test(ref) &&
-    needs["validate-v3-release-tag"]?.result !== "success"
-    ? ["validate-v3-release-tag: expected success"]
-    : [];
+  if (event !== "push" || !ref.startsWith("refs/tags/")) return [];
+  const check = /^refs\/tags\/v3(?:\.|$)/.test(ref)
+    ? "validate-v3-release-tag"
+    : "tests-fips";
+  return needs[check]?.result === "success"
+    ? []
+    : [`${check}: expected success`];
 }
 
 function isMainModule() {

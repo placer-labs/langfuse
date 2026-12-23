@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type {
   TopicAssignment,
   TopicDefinition,
@@ -28,8 +28,12 @@ import {
   listTopicRules,
   saveTopicRule,
   saveTopicRuleAndModels,
+  startTopicRuleRefresh,
+  clearTopicRuleRefreshCooldown,
+  pauseTopicsModels,
+  TopicsUpdateQueue,
   createTopicExecution,
-  readTopicExecutionSummary,
+  readTopicExecution,
   writeTopicExecution,
   createTopicRun,
   getPublishedTopicRun,
@@ -79,6 +83,7 @@ describe("Topics eval-backed configuration", () => {
   const ruleProjectId = randomUUID();
   const rollbackProjectId = randomUUID();
   const auditProjectId = randomUUID();
+  const refreshProjectId = randomUUID();
   const userIds = [randomUUID(), randomUUID()];
 
   beforeAll(async () => {
@@ -93,6 +98,7 @@ describe("Topics eval-backed configuration", () => {
             { id: ruleProjectId, name: "Topics rule" },
             { id: rollbackProjectId, name: "Topics rollback" },
             { id: auditProjectId, name: "Topics audit" },
+            { id: refreshProjectId, name: "Manual refresh" },
           ],
         },
       },
@@ -147,6 +153,82 @@ describe("Topics eval-backed configuration", () => {
     ).rejects.toThrow(/built-in/i);
   });
 
+  it("keeps a facet's output config across versions in the facet output config", async () => {
+    const options = (...values: string[]) => ({
+      labels: {
+        options: values.map((value) => ({ value })),
+        shouldAllowMultipleMatches: false as const,
+      },
+    });
+    const prompt = "Describe how likely the run needs a human.";
+    const facet = await createTopicFacet({
+      projectId,
+      name: "Escalation risk",
+      description: "",
+      prompt,
+      outputDefinition: options("Low", "Medium", "High"),
+      outputConfig: {
+        clustering: { mode: "per_label" },
+        display: { hiddenLabels: ["Low", "Medium"] },
+      },
+    });
+    await createTopicFacetVersion({
+      projectId,
+      facetId: facet.id,
+      prompt,
+      outputDefinition: options("Medium", "High"),
+    });
+    const stored = (await listTopicFacets(projectId)).find(
+      ({ id }) => id === facet.id,
+    );
+    expect(stored?.versions).toHaveLength(2);
+    expect(stored?.outputConfig).toEqual({
+      clustering: { mode: "per_label" },
+      display: { hiddenLabels: ["Low", "Medium"] },
+    });
+    expect(
+      await prisma.facetEvaluatorOutputConfig.findUnique({
+        where: { evaluatorId: facet.id },
+        select: { display: true },
+      }),
+    ).toEqual({ display: { hiddenLabels: ["Low", "Medium"] } });
+  });
+
+  it("reads a stored label color it does not know as no color", async () => {
+    const facet = await createTopicFacet({
+      projectId,
+      name: "Urgency",
+      description: "",
+      prompt: "Describe how urgent the request is.",
+      outputDefinition: {
+        labels: {
+          options: [{ value: "Low" }, { value: "High" }],
+          shouldAllowMultipleMatches: false,
+        },
+      },
+      outputConfig: {
+        clustering: { mode: "global" },
+        display: { hiddenLabels: ["Low"], labelColors: { High: "pink" } },
+      },
+    });
+    await prisma.facetEvaluatorOutputConfig.update({
+      where: { evaluatorId: facet.id },
+      data: {
+        display: {
+          hiddenLabels: ["Low"],
+          labelColors: { High: "pink", Low: "magenta" },
+        },
+      },
+    });
+    const stored = (await listTopicFacets(projectId)).find(
+      ({ id }) => id === facet.id,
+    );
+    expect(stored?.outputConfig.display).toEqual({
+      hiddenLabels: ["Low"],
+      labelColors: { High: "pink" },
+    });
+  });
+
   it("keeps at most five Topics rules per project when creates race", async () => {
     const facets = await ensureDefaultTopicFacets(ruleProjectId);
     const facetIds = facets.slice(0, 2).map((facet) => facet.id);
@@ -170,6 +252,72 @@ describe("Topics eval-backed configuration", () => {
     expect(rules).toHaveLength(5);
     for (const rule of rules)
       expect(rule.facetIds.sort()).toEqual([...facetIds].sort());
+  });
+
+  it("returns each accepted refresh run without enabling processing and enforces busy, cooldown and provider blocks", async () => {
+    const projectId = refreshProjectId;
+    const facets = (await ensureDefaultTopicFacets(projectId)).slice(0, 2);
+    const { id } = await prisma.llmApiKeys.create({
+      data: {
+        projectId,
+        provider: "test",
+        adapter: "openai",
+        displaySecretKey: "unused",
+        secretKey: "unused",
+      },
+    });
+    const rule = await saveTopicRuleAndModels(
+      { projectId, facetIds: facets.map((facet) => facet.id), filter: [] },
+      {
+        summaryLlmApiKeyId: id,
+        summaryModel: "summary",
+        embeddingLlmApiKeyId: id,
+        embeddingModel: "embed",
+        embeddingDimensions: 256,
+        clusteringLlmApiKeyId: id,
+        clusteringModel: "name",
+      },
+      120_000,
+    );
+    const start = () => startTopicRuleRefresh({ projectId, ruleId: rule.id });
+    const queue = vi.spyOn(TopicsUpdateQueue, "getInstance").mockReturnValue({
+      add: vi.fn(),
+    } as unknown as NonNullable<
+      ReturnType<typeof TopicsUpdateQueue.getInstance>
+    >);
+    try {
+      const receipt = await start();
+      const pending = await prisma.topicClusteringRun.findMany({
+        where: { projectId, ruleId: rule.id, status: "pending" },
+      });
+      expect(pending).toHaveLength(2);
+      expect(receipt.runs).toHaveLength(pending.length);
+      for (const { id: runId, facetId, config } of pending) {
+        expect(receipt.runs).toContainEqual({ facetId, runId });
+        expect(config).toMatchObject({ manualRefresh: true });
+      }
+      expect(receipt.availableAt).toBeTruthy();
+      await expect(start()).rejects.toMatchObject({ httpCode: 409 });
+      await prisma.topicClusteringRun.updateMany({
+        where: { projectId, ruleId: rule.id },
+        data: { status: "skipped" },
+      });
+      await expect(start()).rejects.toMatchObject({
+        httpCode: 429,
+        availableAt: expect.any(String),
+      });
+      expect(
+        await prisma.topicConfig.findUnique({ where: { projectId } }),
+      ).toMatchObject({ enabled: false });
+      await pauseTopicsModels(projectId, {
+        blockReason: "LLM_CONNECTION_AUTH_INVALID",
+        blockMessage: "Connection rejected",
+      });
+      await expect(start()).rejects.toMatchObject({ httpCode: 409 });
+    } finally {
+      queue.mockRestore();
+      await clearTopicRuleRefreshCooldown(projectId, rule.id);
+    }
   });
 
   it("leaves no rule behind when the model settings cannot be written", async () => {
@@ -401,6 +549,7 @@ describe("Topics eval-backed configuration", () => {
         embeddingDimensions: 256,
       },
       exploratory: false,
+      analysis: { label: "Replay", filter: [], seed: "seed" },
     };
     await expect(
       createTopicRun({
@@ -426,13 +575,13 @@ describe("Topics eval-backed configuration", () => {
     ]);
     expect(replay.id).toBe(first.id);
     expect(replay.facets[0]?.runId).toBe(first.facets[0]?.runId);
-    const progress = (await readTopicExecutionSummary(projectId, first.id))!;
+    const progress = (await readTopicExecution(projectId, first.id))!;
     await writeTopicExecution({
       ...progress,
       status: "running",
       phase: "clustering",
     });
-    expect(await readTopicExecutionSummary(projectId, first.id)).toMatchObject({
+    expect(await readTopicExecution(projectId, first.id)).toMatchObject({
       input,
       status: "running",
       phase: "clustering",
@@ -477,6 +626,12 @@ describe("Topics eval-backed configuration", () => {
       ...run,
       batchActionId: "snapshot",
     });
+    // A run that judged merges without creating a topic version still adds the judge's cost.
+    await createTopicRun({
+      ...run,
+      ruleId: rule.id,
+      config: { merge: { costDetails: { total: 0.03 } } },
+    });
     const rename = await createTopicRun({ ...run, batchActionId: "snapshot" });
     const free = await createTopicRun({ ...run, batchActionId: "free" });
 
@@ -500,9 +655,14 @@ describe("Topics eval-backed configuration", () => {
       topics: [topic],
       status: "completed",
     });
+    // Reusing a definition with explicit default tree fields is no change.
     await saveTopicRun({
       ...snapshot,
-      topics: published.topics,
+      topics: published.topics.map((saved) => ({
+        ...saved,
+        parentTopicId: "",
+        type: undefined,
+      })),
       status: "completed",
     });
     expect(await getTopicExecutionNamingCosts(projectId, ["snapshot"])).toEqual(
@@ -541,7 +701,7 @@ describe("Topics eval-backed configuration", () => {
     ]);
 
     expect(await getTopicRuleMapCosts(projectId)).toMatchObject({
-      [rule.id]: 0.09,
+      [rule.id]: 0.12,
       [unpriced.id]: null,
     });
     expect(
@@ -557,44 +717,57 @@ describe("Topics eval-backed configuration", () => {
     ).toEqual({});
   });
 
-  it("never serves an analysis, even as the facet's newest snapshot", async () => {
+  it("never serves an analysis, even as the facet's newest run", async () => {
     const facet = await createTopicFacet({
       projectId,
       name: "Analysis serving",
       description: "",
       prompt: "Describe analysis serving.",
     });
-    const update: TopicExecutionInput = {
+    const rule = await saveTopicRule({
       projectId,
-      requestId: randomUUID(),
-      operation: "update",
-      facets: [{ facetId: facet.id, version: 1 }],
-      timeRange: { from: new Date("2026-09-01"), to: new Date("2026-10-01") },
-      embeddingConfig: {
-        embeddingModel: "eu.cohere.embed-v4:0",
-        embeddingDimensions: 256,
-      },
-      exploratory: false,
-    };
-    const complete = async (input: TopicExecutionInput) => {
-      const execution = await createTopicExecution(input, undefined, "user");
-      const run = (await getTopicRun(projectId, execution.facets[0]!.runId!))!;
-      await saveTopicRun({
-        ...run,
-        status: "completed",
-        finishedAt: new Date().toISOString(),
-      });
-      return run.id;
-    };
-    const snapshot = await complete(update);
-    await complete({
-      ...update,
-      requestId: randomUUID(),
-      analysis: { label: "Checkout", filter: [], seed: "seed" },
+      filter: [],
+      facetIds: [facet.id],
     });
-    expect((await getPublishedTopicRun(projectId, facet.id))?.id).toBe(
-      snapshot,
+    const map = await createTopicRun({
+      projectId,
+      facetId: facet.id,
+      facetVersion: 1,
+      config: {},
+      ruleId: rule.id,
+    });
+    await saveTopicRun({
+      ...map,
+      status: "completed",
+      finishedAt: new Date().toISOString(),
+    });
+    const execution = await createTopicExecution(
+      {
+        projectId,
+        requestId: randomUUID(),
+        operation: "update",
+        facets: [{ facetId: facet.id, version: 1 }],
+        timeRange: { from: new Date("2026-09-01"), to: new Date("2026-10-01") },
+        embeddingConfig: {
+          embeddingModel: "eu.cohere.embed-v4:0",
+          embeddingDimensions: 256,
+        },
+        exploratory: false,
+        analysis: { label: "Checkout", filter: [], seed: "seed" },
+      },
+      undefined,
+      "user",
     );
+    const analysis = (await getTopicRun(
+      projectId,
+      execution.facets[0]!.runId!,
+    ))!;
+    await saveTopicRun({
+      ...analysis,
+      status: "completed",
+      finishedAt: new Date().toISOString(),
+    });
+    expect((await getPublishedTopicRun(projectId, facet.id))?.id).toBe(map.id);
   });
 });
 
@@ -819,6 +992,7 @@ describe("Topics definition persistence", () => {
       sessionId: summary.sessionId,
       state: summary.state,
       summary: summary.summary,
+      labels: [],
       unitStartTime: summary.unitStartTime,
       createdAt: summary.createdAt,
     };
@@ -1091,7 +1265,7 @@ describe("Topics definition persistence", () => {
     });
   });
 
-  it("round-trips every definition field, Float64 geometry and normalized source references through ClickHouse", async () => {
+  it("round-trips every definition field, tree position, Float64 geometry and normalized source references through ClickHouse", async () => {
     const topic: TopicDefinition = {
       projectId,
       topicVersionId: randomUUID(),
@@ -1132,7 +1306,10 @@ describe("Topics definition persistence", () => {
         output: 0.5,
         total: 0.500123456789,
       },
+      parentTopicId: randomUUID(),
+      type: "parent",
     };
+    // A top-level leaf: both tree fields read back absent.
     const other: TopicDefinition = {
       ...topic,
       topicVersionId: randomUUID(),
@@ -1144,6 +1321,8 @@ describe("Topics definition persistence", () => {
       representativeSummaries: [],
       metadata: {},
       costDetails: undefined,
+      parentTopicId: undefined,
+      type: undefined,
     };
 
     await writeTopicDefinitions([
@@ -1283,5 +1462,84 @@ describe("Topics definition persistence", () => {
         .map(({ traceId }) => traceId)
         .sort(),
     ).toEqual([current, reassigned].sort());
+
+    // When matching against the latest summary, stale assignments after reprocessing
+    // (non-applicable summary or newer summary whose assignment failed) do not match.
+    const [becameNotApplicable, failedAssignment] = [
+      randomUUID(),
+      randomUUID(),
+    ];
+    await writeTopicSummaries([
+      { ...summary, projectId: otherProjectId, traceId: becameNotApplicable },
+      { ...summary, projectId: otherProjectId, traceId: failedAssignment },
+      {
+        ...summary,
+        projectId: otherProjectId,
+        traceId: becameNotApplicable,
+        state: "not_applicable",
+        summary: "",
+        embedding: [],
+        createdAt: "2026-09-02T00:00:00.000Z",
+      },
+      {
+        ...summary,
+        projectId: otherProjectId,
+        traceId: failedAssignment,
+        summary: "Updated summary whose assignment write failed",
+        createdAt: "2026-09-02T00:00:00.000Z",
+      },
+    ]);
+    await writeTopicAssignments([
+      assign(becameNotApplicable, "match"),
+      assign(failedAssignment, "match"),
+    ]);
+
+    const strictPositive = currentTopicTraceIdsCondition("crossFacet0", {
+      projectId: otherProjectId,
+      facetId: summary.facetId,
+      topicIds: ["match"],
+      publishedRunIds: ["serving"],
+      timeRange,
+      negated: false,
+      requireLatestSummary: true,
+    });
+    const strictPositiveRows = await clickhouseClient().query({
+      query: `SELECT DISTINCT e.trace_id AS traceId FROM topic_facet_summaries AS e
+        WHERE e.project_id = {projectId:String} AND ${strictPositive.query}`,
+      query_params: { projectId: otherProjectId, ...strictPositive.params },
+      format: "JSONEachRow",
+    });
+    expect(
+      ((await strictPositiveRows.json()) as { traceId: string }[]).map(
+        ({ traceId }) => traceId,
+      ),
+    ).toEqual([current]);
+
+    const strictNegative = currentTopicTraceIdsCondition("crossFacet1", {
+      projectId: otherProjectId,
+      facetId: summary.facetId,
+      topicIds: ["match"],
+      publishedRunIds: ["serving"],
+      timeRange,
+      negated: true,
+      requireLatestSummary: true,
+    });
+    const strictNegativeRows = await clickhouseClient().query({
+      query: `SELECT DISTINCT e.trace_id AS traceId FROM topic_facet_summaries AS e
+        WHERE e.project_id = {projectId:String}
+          AND e.trace_id IN {checkIds:Array(String)}
+          AND ${strictNegative.query}`,
+      query_params: {
+        projectId: otherProjectId,
+        checkIds: [current, becameNotApplicable, failedAssignment],
+        ...strictNegative.params,
+      },
+      format: "JSONEachRow",
+    });
+    expect(
+      ((await strictNegativeRows.json()) as { traceId: string }[])
+        .map(({ traceId }) => traceId)
+        .sort(),
+    ).toEqual([becameNotApplicable, failedAssignment].sort());
   });
 });

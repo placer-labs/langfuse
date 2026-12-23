@@ -1,37 +1,30 @@
 import { useMemo } from "react";
-import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
-import {
-  TopicsTargetObject,
-  TRACE_TRANSCRIPT_EVAL_COLUMN,
-} from "@langfuse/shared";
+import { EvalTargetObject, TRANSCRIPT_EVAL_COLUMN } from "@langfuse/shared";
 
 import { CodeEvalTemplateFormBody } from "@/src/features/evals/components/CodeEvalTemplateFormBody";
 import { buildCodeEvalContextSnippet } from "@/src/features/evals/v2/fns/evaluatorTesting/buildCodeEvalContextSnippet";
 import { buildTraceCodeEvalContextSnippet } from "@/src/features/evals/v2/fns/evaluatorTesting/buildTraceCodeEvalContextSnippet";
 import { useEvaluatorSetupSample } from "@/src/features/evals/v2/hooks/useEvaluatorSetupSample";
 import { useEvaluatorTraceSample } from "@/src/features/evals/v2/hooks/useEvaluatorTraceSample";
-import type { EvaluatorSetupStore } from "@/src/features/evals/v2/store/evaluatorSetupStore/evaluatorSetupStore";
+import { useEvaluatorSetupStore } from "@/src/features/evals/v2/store/evaluatorSetupStore/EvaluatorSetupStoreProvider";
 import type { CodeEvalValidationResult } from "@/src/features/evals/utils/code-eval-template-validation";
 
 export function CodeEditor({
   projectId,
-  store,
   validationResult,
 }: {
   projectId: string;
-  store: EvaluatorSetupStore;
   validationResult: CodeEvalValidationResult | null;
 }) {
-  const sampleObservation = useEvaluatorSetupSample({ projectId, store });
-  const traceSample = useEvaluatorTraceSample({ projectId, store });
-  const state = useStore(
-    store,
+  const sampleObservation = useEvaluatorSetupSample(projectId);
+  const traceSample = useEvaluatorTraceSample(projectId);
+  const state = useEvaluatorSetupStore(
     useShallow((state) => ({
       sourceCode: state.sourceCode,
       sourceCodeLanguage: state.sourceCodeLanguage,
       setSourceCode: state.actions.setSourceCode,
-      isTraceTarget: state.targetObject === TopicsTargetObject,
+      isTraceTarget: state.targetObject === EvalTargetObject.TRACE_TRANSCRIPT,
     })),
   );
   // The ctx hover shows what evaluate() receives for the selected sample:
@@ -40,7 +33,7 @@ export function CodeEditor({
     if (state.isTraceTarget) {
       return traceSample.sourceObject
         ? buildTraceCodeEvalContextSnippet(
-            traceSample.sourceObject[TRACE_TRANSCRIPT_EVAL_COLUMN],
+            traceSample.sourceObject[TRANSCRIPT_EVAL_COLUMN],
             state.sourceCodeLanguage,
           )
         : null;

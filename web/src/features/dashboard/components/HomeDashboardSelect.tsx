@@ -1,16 +1,18 @@
 import { type ComponentProps } from "react";
-import { SelectInput } from "@/src/components/design-system/SelectInput/SelectInput";
+import { SelectInput } from "@/src/components/design-system/fields/SelectInput/SelectInput";
 
 export function HomeDashboardSelect({
   options,
   value,
   onValueChange,
   currentDashboardName,
+  emptyMessage = "No dashboards found",
 }: Pick<
   ComponentProps<typeof SelectInput<string>>,
   "options" | "value" | "onValueChange"
 > & {
   currentDashboardName: string;
+  emptyMessage?: string;
 }) {
   return (
     <div className="w-auto max-w-60">
@@ -25,7 +27,7 @@ export function HomeDashboardSelect({
         search={{ placeholder: "Search dashboards..." }}
         align="end"
         dropdownWidth="wide"
-        emptyMessage="No dashboards found"
+        emptyMessage={emptyMessage}
         aria-label="Home dashboard"
       />
     </div>

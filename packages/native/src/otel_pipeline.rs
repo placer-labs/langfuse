@@ -13,7 +13,7 @@
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
@@ -39,7 +39,6 @@ pub struct OtelProcessingContext {
     pub file_key: String,
     pub now: String,
     pub is_langfuse_internal: bool,
-    pub shadow_timings: Option<bool>,
 }
 impl OtelProcessingContext {
     fn into_configs(self) -> (EventBuildConfig, StorageContext) {
@@ -175,7 +174,6 @@ impl Pipeline {
 
 #[napi]
 pub struct RustOtelBatch {
-    shadow_timings: bool,
     state: Arc<Mutex<Option<Pipeline>>>,
     evaluation_rows: Arc<Mutex<EvaluationRows>>,
 }
@@ -313,25 +311,20 @@ pub struct OtelCompletion {
     pub overflow_requests: Vec<OtelOverflowRequest>,
 }
 
+// Start timing on the native thread to exclude libuv queueing and Node's event loop.
+// Only named stages emit a sample, so fetching individual media bodies stays untimed.
 fn pipeline_task<T: Send + ToNapiValue + TypeName + 'static>(
-    shadow_stage: Option<&'static str>,
+    stage: Option<&'static str>,
     work: impl FnOnce() -> NativeResult<T> + Send + 'static,
 ) -> AsyncTask<OwnedTask<T>> {
     AsyncTask::new(OwnedTask::new(move || {
-        let Some(stage) = shadow_stage else {
+        let Some(stage) = stage else {
             return work();
         };
         let started = Instant::now();
-        let result = work();
-        let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
-        if result.is_ok() {
-            metrics::histogram!(
-                "langfuse.shadow.ingestion.otel.stage_duration_ms",
-                "stage" => stage, "scope" => "native"
-            )
-            .record(elapsed_ms);
-        }
-        result
+        let result = work()?;
+        record_stage_duration(stage, started);
+        Ok(result)
     }))
 }
 
@@ -346,9 +339,7 @@ impl EarlyOtelBatch {
     ) -> napi::Result<AsyncTask<OwnedTask<PreparedOtelBatch>>> {
         let pipeline_memory = Arc::new(NativeMemory::new(&env, 0)?);
         let source = self.take_data().map_err(|error| to_js_error(env, error))?;
-        let shadow_timings = context.shadow_timings.unwrap_or(false);
-        let stage = shadow_timings.then_some("process");
-        Ok(pipeline_task(stage, move || {
+        Ok(pipeline_task(Some("process"), move || {
             let (build_config, storage_context) = context.into_configs();
             let mut events = parse_events(&source, &build_config)?;
             media::restore_lookup_fields(&mut events, &source.media)?;
@@ -359,7 +350,6 @@ impl EarlyOtelBatch {
             pipeline.lookups = lookups;
             pipeline.refresh_memory();
             let batch = RustOtelBatch {
-                shadow_timings,
                 state: Arc::new(Mutex::new(Some(pipeline))),
                 evaluation_rows: Arc::default(),
             };
@@ -380,11 +370,11 @@ impl RustOtelBatch {
 
     fn run<T: Send + ToNapiValue + TypeName + 'static>(
         &self,
-        shadow_stage: Option<&'static str>,
+        stage: Option<&'static str>,
         work: impl FnOnce(&mut Pipeline) -> NativeResult<T> + Send + 'static,
     ) -> AsyncTask<OwnedTask<T>> {
         let state = Arc::clone(&self.state);
-        pipeline_task(shadow_stage, move || {
+        pipeline_task(stage, move || {
             let mut guard = state
                 .lock()
                 .map_err(|_| failure("OTEL processing lock poisoned"))?;
@@ -492,7 +482,7 @@ impl RustOtelBatch {
             numbers: lookups.numbers.to_vec(),
         };
         let evaluation = self.evaluation_request(evaluation_filter_columns);
-        self.run(self.shadow_timings.then_some("complete"), move |state| {
+        self.run(Some("complete"), move |state| {
             let lookups = lookups::decode(&lookups)?;
             validate_completion(state, &media_results, lookups.len(), overflow_limit_bytes)?;
             media::resolve_media_inner(state, media_results)?;
@@ -528,7 +518,7 @@ impl RustOtelBatch {
         trace_activity_ids: Option<Vec<String>>,
     ) -> AsyncTask<OwnedTask<FinalizedOtelBatch>> {
         let evaluation = self.evaluation_request(evaluation_filter_columns);
-        self.run(None, move |state| {
+        self.run(Some("finalize"), move |state| {
             rows::finalize_inner(state, overflow, evaluation, trace_activity_ids)
         })
     }
@@ -540,7 +530,44 @@ fn parse_events(
 ) -> NativeResult<Vec<OwnedEvent>> {
     // Decode and normalize one resource at a time so temporary objects do not grow
     // with the full batch. The compact JSON can be released once its events are owned.
-    source.consume_json(|json| process_to_events(json.as_bytes(), config).map_err(failure))
+    source.consume_json(|json| {
+        let started = Instant::now();
+        let cpu_start = thread_cpu_time();
+        let events = process_to_events(json.as_bytes(), config).map_err(failure)?;
+        let cpu_end = thread_cpu_time();
+        record_stage_duration("decode_assemble", started);
+        if let Some(cpu) = cpu_end
+            .zip(cpu_start)
+            .and_then(|(end, start)| end.checked_sub(start))
+        {
+            metrics::histogram!("langfuse.native.otel.decode_thread_cpu_ms")
+                .record(cpu.as_secs_f64() * 1000.0);
+        }
+        Ok(events)
+    })
+}
+
+// `process` includes `decode_assemble`, so their durations must not be added.
+fn record_stage_duration(stage: &'static str, started: Instant) {
+    let elapsed = started.elapsed();
+    metrics::histogram!("langfuse.native.otel.duration_ms", "stage" => stage)
+        .record(elapsed.as_secs_f64() * 1000.0);
+}
+
+// Compare with elapsed time to distinguish expensive decoding from time off CPU.
+fn thread_cpu_time() -> Option<Duration> {
+    #[cfg(unix)]
+    {
+        let mut time = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        // SAFETY: clock_gettime writes one timespec to the provided mutable reference.
+        if unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut time) } == 0 {
+            return Some(Duration::new(time.tv_sec as u64, time.tv_nsec as u32));
+        }
+    }
+    None
 }
 
 fn unique_trace_ids(events: &[OwnedEvent]) -> Vec<String> {

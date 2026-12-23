@@ -41,6 +41,8 @@ const defaultProps = {
     value: "messages",
     hasUnsavedView: false,
     isMessagesPinned: true,
+    customViewCount: 0,
+    isManageDialogOpen: false,
     savedViews: [],
     onManageViews: vi.fn(),
     onUnpin: vi.fn(),
@@ -70,7 +72,6 @@ const defaultProps = {
     projectId: "project-id",
     filterState: [],
     filterColumns: [],
-    filterColumnsWithCustomSelect: [],
     onChange: vi.fn(),
     viewControllers: {
       selectedViewId: null,

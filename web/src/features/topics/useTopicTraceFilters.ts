@@ -19,7 +19,8 @@ const emptySnapshot: FacetFilterSnapshot = { filter: "", search: null };
 const emptySnapshots: Record<string, FacetFilterSnapshot> = {};
 
 /**
- * `mapId` scopes the filters to one map: topic IDs belong to the map that created them.
+ * `mapId` scopes the filters to one map: topic IDs belong to the map that created them,
+ * and filters stay active when switching facet tabs within the same map.
  * `undefined` means the shown map is not known yet; filters read empty and writes are ignored.
  */
 export function useTopicTraceFilters(
@@ -30,14 +31,12 @@ export function useTopicTraceFilters(
   const [facetId, setFacetId] = useQueryParam("topicFacet", StringParam);
   const selectedFacetId = resolveTopicFacetId(facets, facetId ?? undefined);
   const [stored, setStored] = useLocalStorage<unknown>(
-    "topics-trace-filters-v2",
+    "topics-trace-filters-v3",
     emptySnapshots,
   );
   const parsed = snapshotsSchema.safeParse(stored);
   const snapshots = parsed.success ? parsed.data : emptySnapshots;
-  const storageKey = JSON.stringify(
-    mapId ? [projectId, mapId, selectedFacetId] : [projectId, selectedFacetId],
-  );
+  const storageKey = JSON.stringify(mapId ? [projectId, mapId] : [projectId]);
   const snapshot =
     mapId === undefined
       ? emptySnapshot
@@ -78,3 +77,8 @@ export function useTopicTraceFilters(
 }
 
 type FacetFilterSnapshot = z.infer<typeof snapshotSchema>;
+
+export type TopicTraceFilters = ReturnType<typeof useTopicTraceFilters> & {
+  /** A placeholder or unfinished map can't establish whether a selection still exists. */
+  checkTopicValues?: boolean;
+};

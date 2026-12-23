@@ -1,10 +1,9 @@
 /* eslint-disable no-nested-ternary */
-import { EvalTemplateType, TopicsTargetObject } from "@langfuse/shared";
+import { EvalTemplateType, isTranscriptTargetObject } from "@langfuse/shared";
 import { useEffect, useRef, useState } from "react";
-import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 
-import type { RuleSetupStore } from "@/src/features/evals/v2/types/rules";
+import { useRuleSetupStore } from "@/src/features/evals/v2/stores/RuleSetupStoreProvider";
 import { api } from "@/src/utils/api";
 
 export type RuleCostEstimate = {
@@ -28,15 +27,12 @@ type EstimateState = {
 
 export function useRuleCostEstimate({
   projectId,
-  store,
   matchingObservations: matchingObservationsOverride,
 }: {
   projectId: string;
-  store: RuleSetupStore;
   matchingObservations?: number;
 }) {
-  const { filter, sampling, assignments, targetObject } = useStore(
-    store,
+  const { filter, sampling, assignments, targetObject } = useRuleSetupStore(
     useShallow((state) => ({
       targetObject: state.targetObject,
       filter: state.filter,
@@ -65,8 +61,8 @@ export function useRuleCostEstimate({
       setState(nextState);
     };
     const currentRequestId = ++requestId.current;
-    // Trace rules have no cost estimate yet.
-    if (targetObject === TopicsTargetObject) {
+    // Transcript rules have no cost estimate yet.
+    if (isTranscriptTargetObject(targetObject)) {
       updateState({
         status: "idle",
         estimates: [],

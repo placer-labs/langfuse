@@ -30,6 +30,12 @@ export function TopicSetupNotice({
   const { status } = notice;
   return (
     <>
+      {status?.kind === "missingOrganizationModels" && (
+        <Banner variant="warning" title="Organization models unavailable">
+          Ask an organization admin to restore the missing model connections
+          before running Topics.
+        </Banner>
+      )}
       {status?.kind === "paused" ? (
         <Banner
           variant="warning"
@@ -37,7 +43,7 @@ export function TopicSetupNotice({
           actions={[
             {
               text: "Turn back on",
-              disabled: !canWrite,
+              disabled: !canWrite || !canConfigure,
               onClick: onTurnBackOn,
             },
             { text: "Keep off", disabled: !canWrite, onClick: onKeepOff },

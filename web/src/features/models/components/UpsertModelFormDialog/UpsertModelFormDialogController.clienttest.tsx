@@ -10,12 +10,14 @@ import {
 import { type GetModelResult } from "@/src/features/models/validation";
 import { UpsertModelFormDialogController } from "./UpsertModelFormDialogController";
 
+let upsertIsPending = false;
 const upsertMutateAsync = vi.fn().mockResolvedValue({
   id: "model-1",
   modelName: "gpt-realtime-2.1",
 });
 
 vi.mock("@/src/utils/api", () => ({
+  reportTrpcErrorWithoutToast: vi.fn(),
   api: {
     useUtils: () => ({
       models: { invalidate: vi.fn() },
@@ -25,7 +27,7 @@ vi.mock("@/src/utils/api", () => ({
       upsert: {
         useMutation: () => ({
           mutateAsync: upsertMutateAsync,
-          isPending: false,
+          isPending: upsertIsPending,
         }),
       },
     },
@@ -43,10 +45,6 @@ vi.mock("next/router", () => ({
 
 vi.mock("@/src/features/posthog-analytics/usePostHogClientCapture", () => ({
   usePostHogClientCapture: () => vi.fn(),
-}));
-
-vi.mock("@/src/features/notifications/showSuccessToast", () => ({
-  showSuccessToast: vi.fn(),
 }));
 
 vi.mock("@/src/components/editor/CodeMirrorEditor", () => ({
@@ -176,6 +174,7 @@ describe("UpsertModelFormDialogController price editor", () => {
   });
 
   beforeEach(() => {
+    upsertIsPending = false;
     upsertMutateAsync.mockClear();
   });
 
@@ -270,14 +269,13 @@ describe("UpsertModelFormDialogController price editor", () => {
   });
 
   it("saving is a checkpoint: saved values are clean, an in-flight edit is not", async () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
-
     // Saved values become the new baseline: closing needs no confirmation.
     openEditDialog([defaultTier]);
     retype(priceInputs()[0], "0.000009");
     await act(async () => submit());
+    expect(screen.getByRole("button", { name: "Saved" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(confirm).not.toHaveBeenCalled();
+    expect(screen.queryByText("Discard unsaved changes?")).toBeNull();
     expect(document.querySelector('div[role="dialog"]')).toBeNull();
 
     cleanup();
@@ -301,20 +299,65 @@ describe("UpsertModelFormDialogController price editor", () => {
 
     expect(priceInputs()[0].value).toBe("0.000011");
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Discard unsaved changes?")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+    expect(screen.queryByText("Discard unsaved changes?")).toBeNull();
     expect(document.querySelector('div[role="dialog"]')).not.toBeNull();
-    confirm.mockRestore();
   });
 
   it("reopens with the original values after discarding an edit", () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     openEditDialog([defaultTier]);
     retype(priceInputs()[0], "0.000009");
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByText("Discard unsaved changes?")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
 
     fireEvent.click(screen.getByRole("button", { name: "Open editor" }));
     expect(priceInputs()[0].value).toBe("0.000004");
-    confirm.mockRestore();
+  });
+
+  it("closes after creating a model even while isPending has not cleared yet", async () => {
+    const onCreated = vi.fn();
+    let settleCreate: (model: {
+      id: string;
+      modelName: string;
+    }) => void = () => {};
+    upsertMutateAsync.mockImplementationOnce(
+      () => new Promise((resolve) => (settleCreate = resolve)),
+    );
+    const { rerender } = render(
+      <UpsertModelFormDialogController
+        action="create"
+        owner={{ scope: "project", projectId: "p1" }}
+        prefilledModelData={{ modelName: "custom-model-1" }}
+        onCreated={onCreated}
+      >
+        {({ openDialog }) => <button onClick={openDialog}>Open create</button>}
+      </UpsertModelFormDialogController>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Open create" }));
+    retype(priceInputs()[0], "0.000009");
+
+    await act(async () => submit());
+    upsertIsPending = true;
+    rerender(
+      <UpsertModelFormDialogController
+        action="create"
+        owner={{ scope: "project", projectId: "p1" }}
+        prefilledModelData={{ modelName: "custom-model-1" }}
+        onCreated={onCreated}
+      >
+        {({ openDialog }) => <button onClick={openDialog}>Open create</button>}
+      </UpsertModelFormDialogController>,
+    );
+
+    await act(async () => {
+      settleCreate({ id: "model-new", modelName: "custom-model-1" });
+    });
+
+    expect(onCreated).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("Discard unsaved changes?")).toBeNull();
+    expect(document.querySelector('div[role="dialog"]')).toBeNull();
   });
 
   it("shows inline errors instead of silently refusing to submit", async () => {

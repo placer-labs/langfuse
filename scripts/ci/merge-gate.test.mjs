@@ -134,11 +134,30 @@ test("changed-file provider selection permits only explicit exclusions", () => {
     0,
     "manual validation runs the provider suites regardless of the diff",
   );
+  needs["tests-fips"] = { result: "success" };
   assert.notEqual(
     evaluateGate({ event: "push", ref: "refs/tags/v4.1.0", needs }).length,
     0,
     "release validation runs the provider suites regardless of the diff",
   );
+});
+
+test("release tags require fresh FIPS results even for a previously tested tree", () => {
+  const needs = successfulJobs();
+  needs["pre-job"] = { result: "success", outputs: { should_skip: "true" } };
+  const gate = (ref) => evaluateGate({ event: "push", ref, needs });
+  const tag = "refs/tags/v4.1.0";
+  assert.notEqual(gate(tag).length, 0, "missing FIPS result");
+  for (const result of ["failure", "cancelled", "skipped"]) {
+    needs["tests-fips"] = { result };
+    assert.notEqual(gate(tag).length, 0, result);
+  }
+  needs["tests-fips"] = { result: "success" };
+  assert.deepEqual(gate(tag), []);
+
+  needs["tests-fips"] = { result: "skipped" };
+  needs["validate-v3-release-tag"] = { result: "success" };
+  assert.deepEqual(gate("refs/tags/v3.1.0"), []);
 });
 
 test("fork pull requests may skip the secret-bearing provider jobs", () => {
@@ -210,6 +229,10 @@ test("placer-labs fork: upstream-only jobs may skip outside langfuse/langfuse", 
     "tests-ai-gateway-guardrail-rules": { result: "skipped" },
     "test-ai-gateway-e2e": { result: "skipped" },
     "test-worker-llm-connections": { result: "skipped" },
+    "tests-eslint-plugin": { result: "skipped" },
+    "tests-in-app-agent-sandbox-runtime": { result: "skipped" },
+    "tests-storybook": { result: "skipped" },
+    "build-storybook": { result: "skipped" },
   };
   for (const event of ["pull_request", "push", "merge_group"]) {
     assert.deepEqual(
@@ -222,6 +245,10 @@ test("placer-labs fork: upstream-only jobs may skip outside langfuse/langfuse", 
     [
       "tests-ai-gateway: expected success, received skipped",
       "tests-ai-gateway-guardrail-rules: expected success, received skipped",
+      "tests-eslint-plugin: expected success, received skipped",
+      "tests-in-app-agent-sandbox-runtime: expected success, received skipped",
+      "tests-storybook: expected success, received skipped",
+      "build-storybook: expected success, received skipped",
       "test-worker-llm-connections: expected success, received skipped",
       "test-ai-gateway-e2e: expected success, received skipped",
     ],

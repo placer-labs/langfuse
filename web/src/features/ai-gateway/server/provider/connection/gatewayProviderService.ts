@@ -15,13 +15,13 @@ import {
 import { decrypt, encrypt } from "@langfuse/shared/encryption";
 import {
   decryptAndParseExtraHeaders,
-  LLMAdapter,
   resolveUpdatedExtraHeaders,
-  testModelCall,
   validateLlmConnectionBaseURL,
 } from "@langfuse/shared/src/server";
-import { getDisplaySecretKey } from "@langfuse/shared/src/server/auth/apiKeys";
+import { redactApiKey } from "@langfuse/shared/src/server/auth/apiKeys";
 import { GatewayApiKeyRepository } from "@/src/features/ai-gateway/server/apiKey/gatewayApiKeyRepository";
+import { GatewayModelAccessPolicyService } from "@/src/features/ai-gateway/server/modelAccess/gatewayModelAccessPolicyService";
+import { GatewayPolicyRepository } from "@/src/features/ai-gateway/server/policies/gatewayPolicyRepository";
 
 import { auditLog } from "@/src/features/audit-logs/auditLog";
 import { GATEWAY_CONNECTION_NAME_ERRORS } from "@/src/features/ai-gateway/constants/gatewayConnection";
@@ -31,6 +31,7 @@ import {
   getAzureResourceEndpoint,
 } from "@/src/features/ai-gateway/fns/azureResource";
 import { supportsCustomEndpoint } from "@/src/features/ai-gateway/fns/supportsCustomEndpoint";
+import { assertNotGatewayOrigin } from "@/src/features/ai-gateway/server/assertNotGatewayOrigin";
 import type { OrgAuthedContext } from "@/src/server/api/trpc";
 import { getGatewayFetch } from "@/src/features/ai-gateway/server/provider/getGatewayFetch";
 import {
@@ -39,6 +40,17 @@ import {
   getGatewayProviderDefinition,
   getGatewayUpstream,
 } from "@/src/features/ai-gateway/server/provider/registry";
+import {
+  alibabaCloudModelsUrl,
+  GatewayAlibabaCloudConfigSchema,
+  isSuccessfulAlibabaCloudModelList,
+} from "@/src/features/ai-gateway/server/provider/alibabaCloud";
+import {
+  encodeGatewayAzureCredential,
+  getGatewayAzureAccessToken,
+  rethrowAzureEntraValidationError,
+  toGatewayAzureDisplaySecret,
+} from "@/src/features/ai-gateway/server/provider/azure";
 import {
   assumeGatewayBedrockRoleCredentials,
   encodeBedrockCredential,
@@ -59,12 +71,13 @@ import { GatewayProviderRepository } from "./gatewayProviderRepository";
 import { testGatewayModel } from "./testGatewayModel";
 import { GatewayModelCatalogService } from "../models/gatewayModelCatalogService";
 import { getModelDiscoveryAdapter } from "../models/modelDiscoveryRegistry";
-import { requestJson } from "../models/adapters/shared";
-import type { ModelDiscoveryError } from "../models/types";
+import { isOpenAiModelListingDenied } from "@/src/features/ai-gateway/server/provider/models/adapters/openAi";
 import {
-  getProviderAnswerFromCallError,
-  ProviderCredentialRejectedError,
-} from "./ProviderCredentialRejectedError";
+  ANTHROPIC_API_VERSION,
+  requestProviderJson,
+} from "@/src/features/ai-gateway/server/provider/models/adapters/shared";
+import type { ModelDiscoveryError } from "../models/types";
+import { ProviderCredentialRejectedError } from "./ProviderCredentialRejectedError";
 
 /** The AWS SDK's answer is not kept by model discovery, only its category. */
 const BEDROCK_FAILURE_DESCRIPTIONS: Record<ModelDiscoveryError, string> = {
@@ -237,19 +250,35 @@ export class GatewayProviderService {
     });
     let connection;
     try {
-      connection = await this.repository.createConnection({
-        organizationId: params.organizationId,
-        name,
-        provider: params.provider,
-        encryptedCredential: encrypt(
-          toStoredCredential(params.provider, params.credential),
-        ),
-        displaySecret: toDisplaySecret(params.provider, params.credential),
-        externalId: externalId ?? null,
-        config,
-        ...toStoredEndpoint(endpoint),
-        createdById: params.session.user.id,
-        status: "ENABLED",
+      connection = await this.prisma.$transaction(async (tx) => {
+        const existingConnectionCount = await tx.gatewayAiConnection.count({
+          where: { organizationId: params.organizationId },
+        });
+        const created = await this.repository.createConnection(
+          {
+            organizationId: params.organizationId,
+            name,
+            provider: params.provider,
+            encryptedCredential: encrypt(
+              toStoredCredential(params.provider, params.credential),
+            ),
+            displaySecret: toDisplaySecret(params.provider, params.credential),
+            externalId: externalId ?? null,
+            config,
+            ...toStoredEndpoint(endpoint),
+            createdById: params.session.user.id,
+            status: "ENABLED",
+          },
+          tx,
+        );
+        await new GatewayModelAccessPolicyService(
+          this.prisma,
+        ).ensureDefaultPolicyForNewConnection(tx, {
+          organizationId: params.organizationId,
+          existingConnectionCount,
+          userId: params.session.user.id,
+        });
+        return created;
       });
     } catch (error) {
       rethrowConnectionMutationError(error);
@@ -372,6 +401,14 @@ export class GatewayProviderService {
             previousName: existing.name,
             name,
           });
+          await new GatewayPolicyRepository(tx).renameConnectionInModelPatterns(
+            tx,
+            {
+              organizationId: params.organizationId,
+              previousName: existing.name,
+              name,
+            },
+          );
         }
         return connection;
       });
@@ -496,46 +533,6 @@ export class GatewayProviderService {
     }
   }
 
-  async updateAllowedModels(params: {
-    organizationId: string;
-    id: string;
-    allowedModels: string[] | null;
-    expectedUpdatedAt: Date;
-    session: OrgAuthedContext["session"];
-  }) {
-    const existing = await this.get({
-      organizationId: params.organizationId,
-      id: params.id,
-    });
-    const updated = await this.repository.updateAllowedModels({
-      organizationId: params.organizationId,
-      id: params.id,
-      expectedUpdatedAt: params.expectedUpdatedAt,
-      allowedModels:
-        params.allowedModels === null
-          ? null
-          : [...new Set(params.allowedModels)],
-    });
-    if (!updated) {
-      throw new LangfuseConflictError(
-        "Model access changed while this page was open. Reload and try again.",
-      );
-    }
-    await invalidateGatewayResolveCacheForOrganization(params.organizationId);
-    await auditLog(
-      {
-        session: params.session,
-        resourceType: "gatewayAiConnection",
-        resourceId: params.id,
-        action: "update",
-        before: existing,
-        after: updated,
-      },
-      this.prisma,
-    );
-    return updated;
-  }
-
   async testModel(params: {
     organizationId: string;
     id: string;
@@ -548,10 +545,12 @@ export class GatewayProviderService {
     if (!connection) throw new LangfuseNotFoundError("Provider connection");
     const provider = connection.provider as GatewayProviderName;
     // Vercel's catalog says whether a model is a decision model, which serves
-    // only Decisions, and Azure's which formats a deployment serves, so only
-    // their test routes depend on the catalog.
+    // only Decisions, Azure's which formats a deployment serves, and Alibaba
+    // Cloud's whether a model is an embedding model.
     const catalog =
-      provider === "VERCEL" || provider === "AZURE"
+      provider === "VERCEL" ||
+      provider === "AZURE" ||
+      provider === "ALIBABA_CLOUD"
         ? await this.modelCatalogService.getModelCatalog({
             organizationId: params.organizationId,
             connectionId: connection.id,
@@ -580,15 +579,9 @@ export class GatewayProviderService {
     if (existing.customModels.some(({ id }) => id === params.model)) {
       return existing;
     }
-    // A connection restricted to some models would otherwise list the new model disabled.
-    const allowedModels =
-      existing.allowedModels === null
-        ? null
-        : [...new Set([...existing.allowedModels, params.model])];
     return this.saveCustomModels({
       ...params,
       existing,
-      allowedModels,
       customModels: [...existing.customModels, { id: params.model }],
     });
   }
@@ -598,14 +591,12 @@ export class GatewayProviderService {
       organizationId: params.organizationId,
       id: params.id,
     });
-    const allowedModels =
-      existing.allowedModels === null
-        ? null
-        : existing.allowedModels.filter((model) => model !== params.model);
+    if (!existing.customModels.some(({ id }) => id === params.model)) {
+      return existing;
+    }
     return this.saveCustomModels({
       ...params,
       existing,
-      allowedModels,
       customModels: existing.customModels.filter(
         ({ id }) => id !== params.model,
       ),
@@ -615,15 +606,13 @@ export class GatewayProviderService {
   private async saveCustomModels(
     params: CustomModelChange & {
       existing: Awaited<ReturnType<GatewayProviderService["get"]>>;
-      allowedModels: string[] | null;
       customModels: GatewayCustomModel[];
     },
   ) {
-    const updated = await this.repository.updateAllowedModels({
+    const updated = await this.repository.updateCustomModels({
       organizationId: params.organizationId,
       id: params.id,
       expectedUpdatedAt: params.expectedUpdatedAt,
-      allowedModels: params.allowedModels,
       customModels: params.customModels,
     });
     if (!updated) {
@@ -701,6 +690,16 @@ function parseConnectionConfig(
     }
     return parsed.data;
   }
+  if (provider === "ALIBABA_CLOUD") {
+    const parsed = GatewayAlibabaCloudConfigSchema.safeParse(config);
+    if (!parsed.success) {
+      throw new InvalidRequestError(
+        parsed.error.issues[0]?.message ??
+          "Alibaba Cloud connections need a valid region",
+      );
+    }
+    return parsed.data;
+  }
   return null;
 }
 
@@ -740,6 +739,10 @@ async function parseConnectionEndpoint(
     );
   }
   if (baseURL && params.validateBaseURL) {
+    assertNotGatewayOrigin(
+      baseURL,
+      `${INVALID_LLM_BASE_URL_PREFIX}AI Gateway URL cannot be used as a provider base URL`,
+    );
     try {
       await validateLlmConnectionBaseURL(baseURL);
     } catch (error) {
@@ -799,23 +802,28 @@ function toStoredCredential(provider: GatewayProvider, credential: string) {
   if (provider === "BEDROCK") {
     return encodeBedrockCredential(credential);
   }
+  if (provider === "AZURE") {
+    return encodeGatewayAzureCredential(credential);
+  }
   if (provider === "VERTEX") {
     return JSON.stringify(parseVertexServiceAccountKey(credential));
   }
   return credential;
 }
 
-// A service account key's private key must not be shown even in part, so
-// Vertex AI connections show the service account instead. Bedrock IAM role
-// connections display the role ARN.
+// A service account key's private key or Entra client secret must not be shown
+// even in part, so those connections display their non-secret identity instead.
 function toDisplaySecret(provider: GatewayProvider, credential: string) {
   if (provider === "BEDROCK") {
     const iamRole = parseBedrockIamRole(credential);
     if (iamRole) return iamRole.roleArn;
   }
+  if (provider === "AZURE") {
+    return toGatewayAzureDisplaySecret(credential);
+  }
   return provider === "VERTEX"
     ? parseVertexServiceAccountKey(credential).client_email
-    : getDisplaySecretKey(credential);
+    : redactApiKey(credential);
 }
 
 function resolveConnectionBedrockExternalId(params: {
@@ -906,8 +914,8 @@ async function validateGatewayCredential(
     return { modelListingDenied: result.modelListingDenied ?? false };
   }
 
-  // Azure lists models for any valid resource key, whichever models the
-  // resource has deployed.
+  // Azure lists models for any valid resource key or Entra ID bearer token,
+  // whichever models the resource has deployed.
   if (params.provider === "AZURE") {
     const { baseUrl } = getGatewayUpstream({
       provider: "AZURE",
@@ -916,9 +924,19 @@ async function validateGatewayCredential(
       baseURL: params.baseURL,
       credential: params.credential,
     });
+    let bearerToken: string;
+    try {
+      bearerToken = await getGatewayAzureAccessToken({
+        credential: params.credential,
+        baseURL: params.baseURL,
+        forceRefresh: true,
+      });
+    } catch (error) {
+      rethrowAzureEntraValidationError(error);
+    }
     return checkCredentialEndpoint({
       url: new URL(`${baseUrl}/models`),
-      credential: params.credential,
+      credential: bearerToken,
       baseURL: params.baseURL,
       extraHeaders: params.extraHeaders,
     });
@@ -947,95 +965,81 @@ async function validateGatewayCredential(
     }
     return { modelListingDenied: false };
   }
+  // Listing one model proves the API key matches the selected region and
+  // workspace without depending on quota for a specific model.
+  if (params.provider === "ALIBABA_CLOUD") {
+    const url = alibabaCloudModelsUrl(
+      GatewayAlibabaCloudConfigSchema.parse(params.config),
+    );
+    url.searchParams.set("page_no", "1");
+    url.searchParams.set("page_size", "1");
+    return checkCredentialEndpoint({
+      url,
+      credential: params.credential,
+      baseURL: null,
+      extraHeaders: null,
+      usable: isSuccessfulAlibabaCloudModelList,
+    });
+  }
 
   const definition = getGatewayProviderDefinition(params.provider);
   const check = definition.credentialCheck;
-  if ("path" in check) {
-    return checkCredentialEndpoint({
-      url: new URL(`${params.baseURL ?? definition.baseUrl}${check.path}`),
-      credential: params.credential,
-      baseURL: params.baseURL,
-      extraHeaders: params.extraHeaders,
-      usable: check.usable,
-    });
-  }
+  const isModelListingDenied = (response: Response, body: unknown) =>
+    (params.provider === "OPENAI" &&
+      isOpenAiModelListingDenied(response, body)) ||
+    (Boolean(params.baseURL) &&
+      check.path === "/models" &&
+      response.status === 404);
 
-  const adapter =
-    params.provider === "ANTHROPIC" ? LLMAdapter.Anthropic : LLMAdapter.OpenAI;
-
-  try {
-    await testModelCall({
-      provider: params.provider.toLowerCase(),
-      model: check.model,
-      apiKey: {
-        id: "gateway-credential-validation",
-        projectId: "gateway-credential-validation",
-        createdAt: new Date(0),
-        updatedAt: new Date(0),
-        adapter,
-        provider: params.provider.toLowerCase(),
-        displaySecretKey: "",
-        secretKey: encrypt(params.credential),
-        ...toStoredEndpoint(params),
-        baseURL: params.baseURL ?? definition.baseUrl,
-        customModels: [],
-        withDefaultModels: true,
-        config: null,
-      },
-      timeout: 10_000,
-    });
-  } catch (error) {
-    // A compatible proxy may not serve the test model. A custom base URL that
-    // lists its models for the key has accepted the key all the same.
-    if (params.baseURL && (await listsModelsForKey(params))) {
-      return { modelListingDenied: false };
-    }
-    throw new ProviderCredentialRejectedError(
-      getProviderAnswerFromCallError(error),
-    );
-  }
-  return { modelListingDenied: false };
-}
-
-async function listsModelsForKey(
-  params: {
-    provider: GatewayProviderName;
-    credential: string;
-    config: GatewayProviderConfig | null;
-  } & ConnectionEndpoint,
-): Promise<boolean> {
-  const extraHeaders = params.extraHeaders ?? {};
-  const result = await getModelDiscoveryAdapter(params.provider).fetchCatalog({
+  return checkCredentialEndpoint({
+    url: new URL(`${params.baseURL ?? definition.baseUrl}${check.path}`),
     credential: params.credential,
-    config: params.config,
+    authType: definition.authType,
+    defaultHeaders:
+      params.provider === "ANTHROPIC"
+        ? { "anthropic-version": ANTHROPIC_API_VERSION }
+        : undefined,
+    fallbackToBearerOn401:
+      params.provider === "ANTHROPIC" && Boolean(params.baseURL),
+    isModelListingDenied,
     baseURL: params.baseURL,
-    extraHeaders,
-    fetcher: getGatewayFetch({
-      baseURL: params.baseURL,
-      extraHeaders,
-      logContext: "AI Gateway credential validation",
-    }),
+    extraHeaders: params.extraHeaders,
+    usable: check.usable,
   });
-  return result.success;
 }
 
 async function checkCredentialEndpoint(
   params: {
     url: URL;
     credential: string;
+    authType?: "bearer" | "x-api-key";
+    defaultHeaders?: Record<string, string>;
+    fallbackToBearerOn401?: boolean;
+    isModelListingDenied?: (response: Response, body: unknown) => boolean;
     usable?: (body: unknown) => boolean;
   } & ConnectionEndpoint,
 ): Promise<GatewayCredentialValidation> {
   const extraHeaders = params.extraHeaders ?? {};
-  const result = await requestJson({
+  const result = await requestProviderJson({
     fetcher: getGatewayFetch({
       baseURL: params.baseURL,
       extraHeaders,
       logContext: "AI Gateway credential validation",
     }),
     url: params.url,
-    headers: { ...extraHeaders, Authorization: `Bearer ${params.credential}` },
+    credential: params.credential,
+    authType: params.authType ?? "bearer",
+    defaultHeaders: params.defaultHeaders,
+    extraHeaders,
+    fallbackToBearerOn401: params.fallbackToBearerOn401,
+    isUsable: params.usable,
   });
+  if (
+    result.success &&
+    params.isModelListingDenied?.(result.response, result.value)
+  ) {
+    return { modelListingDenied: true };
+  }
   // Providers answer a bad key with any 4xx, so only an outage is retryable.
   // A user-supplied endpoint that cannot be reached or fails is a bad input.
   const status = result.success ? result.response.status : 503;

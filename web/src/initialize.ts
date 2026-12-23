@@ -9,7 +9,7 @@ import {
 import { hasEntitlementBasedOnPlan, CloudConfigSchema } from "@langfuse/shared";
 import {
   getOrganizationPlanServerSide,
-  initializeClickhouseCompatibility,
+  getSelfHostedInstancePlanServerSide,
   logger,
 } from "@langfuse/shared/src/server";
 import { isPublicSharingDisabledByInstance } from "@/src/ee/features/public-sharing/server/publicSharing";
@@ -19,8 +19,6 @@ import {
   SystemRoleId,
   UserId,
 } from "@langfuse/shared/rbac";
-
-await initializeClickhouseCompatibility();
 
 // Warn if LANGFUSE_INIT_* variables are set but LANGFUSE_INIT_ORG_ID is missing
 if (!env.LANGFUSE_INIT_ORG_ID) {
@@ -52,6 +50,18 @@ if (
 ) {
   logger.warn(
     "LANGFUSE_DISABLE_PUBLIC_SHARING is set but has no effect: it requires a Langfuse Enterprise license.",
+  );
+}
+
+if (
+  env.LANGFUSE_UI_BOOK_A_CALL_HREF &&
+  !hasEntitlementBasedOnPlan({
+    plan: getSelfHostedInstancePlanServerSide(),
+    entitlement: "self-host-ui-customization",
+  })
+) {
+  logger.warn(
+    "LANGFUSE_UI_BOOK_A_CALL_HREF is set but has no effect: it requires a Langfuse Enterprise license.",
   );
 }
 
