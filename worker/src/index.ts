@@ -5,8 +5,11 @@ import { initializeWorker } from "./initialize";
 import { env } from "./env";
 import { logger } from "@langfuse/shared/src/server";
 import { delayStartupByJitter } from "./utils/startupJitter";
+import { registerProcessWarningLogger } from "./utils/processWarningLogger";
 
 export let server: Server | undefined;
+
+registerProcessWarningLogger();
 
 const startWorker = async (): Promise<void> => {
   await initializeWorker();
