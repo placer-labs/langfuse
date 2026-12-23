@@ -229,6 +229,10 @@ test("placer-labs fork: upstream-only jobs may skip outside langfuse/langfuse", 
     "tests-ai-gateway-guardrail-rules": { result: "skipped" },
     "test-ai-gateway-e2e": { result: "skipped" },
     "test-worker-llm-connections": { result: "skipped" },
+    "tests-eslint-plugin": { result: "skipped" },
+    "tests-in-app-agent-sandbox-runtime": { result: "skipped" },
+    "tests-storybook": { result: "skipped" },
+    "build-storybook": { result: "skipped" },
   };
   for (const event of ["pull_request", "push", "merge_group"]) {
     assert.deepEqual(
@@ -241,6 +245,10 @@ test("placer-labs fork: upstream-only jobs may skip outside langfuse/langfuse", 
     [
       "tests-ai-gateway: expected success, received skipped",
       "tests-ai-gateway-guardrail-rules: expected success, received skipped",
+      "tests-eslint-plugin: expected success, received skipped",
+      "tests-in-app-agent-sandbox-runtime: expected success, received skipped",
+      "tests-storybook: expected success, received skipped",
+      "build-storybook: expected success, received skipped",
       "test-worker-llm-connections: expected success, received skipped",
       "test-ai-gateway-e2e: expected success, received skipped",
     ],

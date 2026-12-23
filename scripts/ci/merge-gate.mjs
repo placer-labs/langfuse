@@ -25,13 +25,18 @@ export const requiredJobs = [
 ];
 
 // placer-labs fork: pipeline.yml runs these jobs only in langfuse/langfuse
-// (the AI gateway is not deployed here, and the LLM connection tests need
-// upstream's provider secrets), so the gate accepts them as skipped.
+// (the AI gateway is not deployed here, the LLM connection tests need
+// upstream's provider secrets, and the rest cover upstream-only packages the
+// fork does not change), so the gate accepts them as skipped.
 const upstreamOnlyJobs = [
   "tests-ai-gateway",
   "tests-ai-gateway-guardrail-rules",
   "test-ai-gateway-e2e",
   "test-worker-llm-connections",
+  "tests-eslint-plugin",
+  "tests-in-app-agent-sandbox-runtime",
+  "tests-storybook",
+  "build-storybook",
 ];
 
 export function evaluateGate({
