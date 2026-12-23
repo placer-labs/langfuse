@@ -515,7 +515,9 @@ jobs:
     # pre-job only runs on push events; everywhere else it resolves as skipped
     # at run creation, so this job starts immediately (!cancelled() lets the
     # condition evaluate despite the skipped dependency).
-    if: ${{ !cancelled() && (github.event_name != 'push' || needs.pre-job.outputs.should_skip != 'true') }}
+    # Fork: covers an upstream-only package the fork does not change; upstream's
+    # CI already runs it on the same code.
+    if: ${{ !cancelled() && github.repository == 'langfuse/langfuse' && (github.event_name != 'push' || needs.pre-job.outputs.should_skip != 'true') }}
     env:
       NODE_ENV: test
     steps:
@@ -553,7 +555,9 @@ jobs:
     # pre-job only runs on push events; everywhere else it resolves as skipped
     # at run creation, so this job starts immediately (!cancelled() lets the
     # condition evaluate despite the skipped dependency).
-    if: ${{ !cancelled() && (github.event_name != 'push' || needs.pre-job.outputs.should_skip != 'true') }}
+    # Fork: covers an upstream-only package the fork does not change; upstream's
+    # CI already runs it on the same code.
+    if: ${{ !cancelled() && github.repository == 'langfuse/langfuse' && (github.event_name != 'push' || needs.pre-job.outputs.should_skip != 'true') }}
     env:
       NODE_ENV: test
     steps:
@@ -604,7 +608,9 @@ jobs:
     # pre-job only runs on push events; everywhere else it resolves as skipped
     # at run creation, so this job starts immediately (!cancelled() lets the
     # condition evaluate despite the skipped dependency).
-    if: ${{ !cancelled() && (github.event_name != 'push' || needs.pre-job.outputs.should_skip != 'true') }}
+    # Fork: covers an upstream-only package the fork does not change; upstream's
+    # CI already runs it on the same code.
+    if: ${{ !cancelled() && github.repository == 'langfuse/langfuse' && (github.event_name != 'push' || needs.pre-job.outputs.should_skip != 'true') }}
     timeout-minutes: 10
     env:
       VITEST_MAX_WORKERS: "4"
@@ -657,7 +663,9 @@ jobs:
     runs-on: ubuntu-24.04
     needs:
       - pre-job
-    if: ${{ !cancelled() && (github.event_name != 'push' || needs.pre-job.outputs.should_skip != 'true') }}
+    # Fork: covers an upstream-only package the fork does not change; upstream's
+    # CI already runs it on the same code.
+    if: ${{ !cancelled() && github.repository == 'langfuse/langfuse' && (github.event_name != 'push' || needs.pre-job.outputs.should_skip != 'true') }}
     timeout-minutes: 10
     env:
       NODE_ENV: test
