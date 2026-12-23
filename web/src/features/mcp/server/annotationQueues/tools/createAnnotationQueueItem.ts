@@ -11,6 +11,7 @@ export const [createAnnotationQueueItemTool, handleCreateAnnotationQueueItem] =
     description:
       "Add an annotation queue item, one trace or observation to review, to a queue.",
     action: "annotationQueues:CUD",
+    annotations: { readOnlyHint: false, destructiveHint: false },
     baseSchema: CreateAnnotationQueueItemToolSchema,
     inputSchema: CreateAnnotationQueueItemToolSchema,
     handler: async (input, context) =>

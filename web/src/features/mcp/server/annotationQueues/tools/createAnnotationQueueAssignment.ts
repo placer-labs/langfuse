@@ -12,6 +12,7 @@ export const [
   description:
     "Assign a project user to an annotation queue so they can work through its review items.",
   action: "annotationQueueAssignments:CUD",
+  annotations: { readOnlyHint: false, destructiveHint: false },
   baseSchema: CreateAnnotationQueueAssignmentToolSchema,
   inputSchema: CreateAnnotationQueueAssignmentToolSchema,
   handler: async (input, context) =>

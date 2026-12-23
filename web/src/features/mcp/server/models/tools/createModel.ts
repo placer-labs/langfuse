@@ -43,6 +43,7 @@ export const [createModelTool, handleCreateModel] = defineTool({
   description:
     "Create a custom model definition to calculate costs from submitted observation usage in the current project.",
   action: "models:CUD",
+  annotations: { readOnlyHint: false, destructiveHint: false },
   baseSchema: CreateModelBaseSchema,
   inputSchema: PostModelsV1Body,
   handler: async (input, context) =>

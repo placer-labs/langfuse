@@ -61,6 +61,8 @@ export const [
   description:
     "Create or update the S3 external media storage configuration for the current project. Leave secretAccessKey empty to retain the saved secret; it is required again when type, endpoint, bucketName, or accessKeyId changes.",
   action: "integrations:CRUD",
+  // Replaces an existing configuration.
+  annotations: { destructiveHint: true },
   baseSchema: ExternalMediaStorageBaseSchema,
   inputSchema: externalMediaStorageFormSchema,
   handler: async (input, context) =>

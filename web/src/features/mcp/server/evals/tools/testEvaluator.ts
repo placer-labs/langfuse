@@ -91,6 +91,7 @@ export const [testEvaluatorTool, handleTestEvaluator] = defineTool({
     "This executes the evaluator, emits an internal trace, and may incur model or code execution cost.",
   ].join(" "),
   action: "evaluator:CUD",
+  annotations: { readOnlyHint: false, destructiveHint: false },
   baseSchema: TestEvaluatorInputBase,
   inputSchema: TestEvaluatorInput,
   handler: (input, context) =>
